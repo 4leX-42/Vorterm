@@ -1,5 +1,18 @@
 # Changelog
 
+## 7.6 - 2026-12-05
+
+### Added
+- **ecopaste** (`-EcoPaste` unattended) opens at the cursor with Win+V, keeps up to 200
+  items without expiry and pastes with one click. Lightweight mode is on and update checks
+  are off. Vorterm backs up EcoPaste's settings, disables Windows clipboard history and
+  restarts Explorer to free Win+V. EcoPaste's `winV` setting stays off to avoid a permanent
+  low-level keyboard hook while gaming.
+- A least-privilege task starts EcoPaste at logon and retries every five minutes. The
+  Windows Run key is processed only on the first Explorer start of the session.
+- Reset removes the EcoPaste task and restores the original Windows clipboard registry values.
+  It keeps EcoPaste, its settings and its history.
+
 ## 7.5.1 - 2026-11-21
 
 ### Added

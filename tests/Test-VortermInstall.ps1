@@ -7,7 +7,7 @@
     unattended mode and checks the acceptance criteria:
       A  install WITHOUT the LAB: no LAB anywhere, profile block + multi-pane, own profile
          content kept, Windows Terminal Mosaic profile, log file
-      B  install WITH the LAB in a path with spaces and special characters
+      B  install WITH EcoPaste and the LAB in a path with spaces and special characters
       C  second run: profile, Windows Terminal settings and LAB unchanged
       D  reset: Vorterm block and Mosaic removed, own profile content and LAB kept
     Results go to the console and, with -JsonOut, to a JSON file.
@@ -114,12 +114,25 @@ Add-Result 'A9 install log written' ($logs.Count -ge 1) "$($logs.Count) log file
 
 # ---- B: install with LAB -------------------------------------------------------
 New-Item -ItemType Directory -Path $labParent -Force | Out-Null
-$b = Invoke-Setup @('-WorkDir', $docs, '-LabRoot', $labParent)
+$ecoState = Join-Path $env:LOCALAPPDATA 'Vorterm\ecopaste-state.json'
+$ecoSettings = Join-Path $env:LOCALAPPDATA 'com.ayangweb.eco-paste\prod\config\settings.json'
+$ecoAdvanced = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+$ecoClipboard = 'HKCU:\Software\Microsoft\Clipboard'
+$ecoHotkeysBefore = Get-ItemPropertyValue -Path $ecoAdvanced -Name DisabledHotkeys -ErrorAction SilentlyContinue
+$ecoHistoryBefore = Get-ItemPropertyValue -Path $ecoClipboard -Name EnableClipboardHistory -ErrorAction SilentlyContinue
+$b = Invoke-Setup @('-WorkDir', $docs, '-LabRoot', $labParent, '-EcoPaste')
 $labDir = Join-Path $labParent 'LAB'
 Add-Result 'B1 install with LAB exit code' ($b.Code -eq 0) "exit $($b.Code)"
 Add-Result 'B2 LAB created in chosen path' (Test-Path -LiteralPath (Join-Path $labDir '.vorterm-lab.json')) $labDir
 $labFiles = @(Get-ChildItem -LiteralPath $labDir -Recurse -File -Force -ErrorAction SilentlyContinue).Count
 Add-Result 'B3 LAB content' ($labFiles -gt 40) "$labFiles files"
+
+$ecoTask = Get-ScheduledTask -TaskName EcoPaste -TaskPath '\' -ErrorAction SilentlyContinue
+$ecoConfig = if (Test-Path -LiteralPath $ecoSettings) { [IO.File]::ReadAllText($ecoSettings) | ConvertFrom-Json }
+Add-Result 'B4 EcoPaste running from a least-privilege task' ($ecoTask.State -eq 'Running' -and $ecoTask.Principal.RunLevel -eq 'Limited') "state $($ecoTask.State), run level $($ecoTask.Principal.RunLevel)"
+Add-Result 'B5 EcoPaste configured for Win+V' ($ecoConfig.shortcuts.openClipboard -ceq 'super+v' -and
+    $ecoConfig.shortcuts.winV -is [bool] -and -not $ecoConfig.shortcuts.winV -and
+    (Test-Path -LiteralPath $ecoState)) 'settings and rollback state'
 
 # ---- C: second run is a no-op --------------------------------------------------
 Set-Content -LiteralPath (Join-Path $labDir 'TODO.md') -Value 'my own todo' -Encoding ASCII
@@ -133,6 +146,7 @@ Add-Result 'C4 LAB user edit kept' ((Get-Content -LiteralPath (Join-Path $labDir
 Add-Result 'C5 rerun reports up to date' (($c.Out -match 'already up to date') -and ($c.Out -match 'LAB \(update\)')) 'log text'
 
 # ---- D: reset ------------------------------------------------------------------
+$ecoHash = Get-Hash $ecoSettings
 $d = Invoke-Setup @('-Reset')
 $prof = if (Test-Path -LiteralPath $p7) { [IO.File]::ReadAllText($p7) } else { '' }
 Add-Result 'D1 reset exit code' ($d.Code -eq 0) "exit $($d.Code)"
@@ -144,6 +158,13 @@ if ($wt) {
     Add-Result 'D4 WT back to state before Vorterm' ($mos.Count -eq 0) "Mosaic count $($mos.Count)"
 }
 Add-Result 'D5 LAB untouched by reset' (Test-Path -LiteralPath (Join-Path $labDir '.vorterm-lab.json')) $labDir
+
+$ecoTask = Get-ScheduledTask -TaskName EcoPaste -TaskPath '\' -ErrorAction SilentlyContinue
+$ecoHotkeysAfter = Get-ItemPropertyValue -Path $ecoAdvanced -Name DisabledHotkeys -ErrorAction SilentlyContinue
+$ecoHistoryAfter = Get-ItemPropertyValue -Path $ecoClipboard -Name EnableClipboardHistory -ErrorAction SilentlyContinue
+Add-Result 'D6 EcoPaste task and rollback state removed' (-not $ecoTask -and -not (Test-Path -LiteralPath $ecoState)) 'task and state absent'
+Add-Result 'D7 EcoPaste registry values restored and settings kept' ($ecoHotkeysBefore -ceq $ecoHotkeysAfter -and
+    $ecoHistoryBefore -eq $ecoHistoryAfter -and $ecoHash -and (Get-Hash $ecoSettings) -eq $ecoHash) 'registry and settings hash compare'
 
 if ($JsonOut) {
     New-Object psobject -Property ([ordered]@{ Computer = $env:COMPUTERNAME; Results = $results; OutA = $a.Out; OutC = $c.Out; OutD = $d.Out }) |

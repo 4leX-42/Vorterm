@@ -6,7 +6,7 @@
     - every .ps1 parses on Windows PowerShell 5.1 and PowerShell 7 (when available)
     - the install/reset logic blocks re-parse as text (that is how the GUI runspace runs them)
     - .ps1 and .bat files are pure ASCII (PS 5.1 reads BOM-less UTF-8 as Windows-1252)
-    - JSON files (theme, LAB manifest, LAB template) are valid
+    - JSON files (theme, LAB manifest, LAB template, EcoPaste) are valid
     - the embedded fallback theme equals Mainthema.json
     - the WPF window XAML loads (no window is shown)
     - gitleaks scan of the repository when gitleaks is installed
@@ -68,14 +68,25 @@ foreach ($f in @($ps1) + @(Get-RepoFiles @('.bat', '.cmd'))) {
     Report ($bad -eq 0) ("ASCII {0}" -f $f.FullName.Substring($repo.Length + 1))
 }
 
+$ecoPath = Join-Path $repo 'ecopaste\settings.json'
+$eco = $null
+Report (Test-Path -LiteralPath (Join-Path $repo 'ecopaste\Set-VortermEcoPaste.ps1') -PathType Leaf) 'EcoPaste config script present'
 $json = @(Get-RepoFiles @('.json', '.example') | Where-Object { $_.Name -like '*.json' -or $_.Name -like '*.json.example' })
 foreach ($f in $json) {
     $ok = $true
-    try { [IO.File]::ReadAllText($f.FullName) | ConvertFrom-Json | Out-Null } catch { $ok = $false }
+    try {
+        $parsed = [IO.File]::ReadAllText($f.FullName) | ConvertFrom-Json
+        if ($f.FullName -eq $ecoPath) { $eco = $parsed }
+    } catch { $ok = $false }
     Report $ok ("JSON {0}" -f $f.FullName.Substring($repo.Length + 1))
 }
 
+Report ($eco.shortcuts.winV -is [bool] -and -not $eco.shortcuts.winV) 'EcoPaste winV hook disabled'
+Report ($eco.general.autoStart -is [bool] -and -not $eco.general.autoStart) 'EcoPaste autoStart disabled'
+Report ($eco.shortcuts.openClipboard -ceq 'super+v') 'EcoPaste openClipboard is super+v'
+
 $text = [IO.File]::ReadAllText($setup)
+Report ($text -match '\[switch\]\$EcoPaste\b' -and $text -match '-EcoPaste\b') 'unattended -EcoPaste switch'
 $s = $text.IndexOf("`$script:ThemeJson = @'") + 22
 $emb = $text.Substring($s, $text.IndexOf("'@", $s) - $s) | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
 $thm = [IO.File]::ReadAllText((Join-Path $repo 'Mainthema.json'), [Text.Encoding]::UTF8) | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
@@ -86,11 +97,11 @@ $xamlText = $text.Substring($x0, $text.IndexOf("'@", $x0) - $x0)
 $ps = if ($PSVersionTable.PSEdition -eq 'Core') { Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' } else { $null }
 $xamlFile = [IO.Path]::GetTempFileName()
 [IO.File]::WriteAllText($xamlFile, $xamlText)
-$probe = "Add-Type -AssemblyName PresentationFramework; [xml]`$x = [IO.File]::ReadAllText('$xamlFile'); `$w = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader `$x)); foreach (`$n in 'cb_lab','LabPanel','LabPathBox','LabBrowseBtn','LabTarget','cb_node','cb_multipane','cb_restore','cb_claudecfg','SetupPanel','StartupRow','ConfigRow','OptionsBtn') { if (-not `$w.FindName(`$n)) { throw ""missing `$n"" } }; 'XAML_OK'"
+$probe = "Add-Type -AssemblyName PresentationFramework; [xml]`$x = [IO.File]::ReadAllText('$xamlFile'); `$w = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader `$x)); foreach (`$n in 'cb_lab','LabPanel','LabPathBox','LabBrowseBtn','LabTarget','cb_node','cb_multipane','cb_restore','cb_claudecfg','cb_ecopaste','SetupPanel','StartupRow','ConfigRow','OptionsBtn') { if (-not `$w.FindName(`$n)) { throw ""missing `$n"" } }; 'XAML_OK'"
 $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probe))
 $res = if ($ps) { & $ps -NoProfile -STA -EncodedCommand $enc 2>&1 } else { & powershell.exe -NoProfile -STA -EncodedCommand $enc 2>&1 }
 Remove-Item -LiteralPath $xamlFile -Force
-Report (($res | Out-String) -match 'XAML_OK') 'XAML loads and has the LAB / node / multi-pane controls'
+Report (($res | Out-String) -match 'XAML_OK') 'XAML loads and has the LAB / node / multi-pane / EcoPaste controls'
 
 $gl = Get-Command gitleaks -ErrorAction SilentlyContinue
 if ($gl) {
