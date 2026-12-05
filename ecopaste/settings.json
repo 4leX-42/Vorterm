@@ -1,0 +1,132 @@
+{
+  "general": {
+    "autoStart": false,
+    "runAsAdmin": false,
+    "trayIcon": true,
+    "dockIcon": false
+  },
+  "appearance": {
+    "theme": "auto",
+    "language": "en-US"
+  },
+  "shortcuts": {
+    "openClipboard": "super+v",
+    "openPreference": "Alt+X",
+    "winV": false
+  },
+  "clipboard": {
+    "capture": {
+      "text": true,
+      "html": true,
+      "rtf": true,
+      "image": true,
+      "files": true,
+      "maxTextMb": 4,
+      "maxImageMb": 100,
+      "order": [
+        "files",
+        "image",
+        "html",
+        "rtf",
+        "text"
+      ]
+    },
+    "content": {
+      "autoPaste": "singleClickPaste",
+      "middleClick": "disabled",
+      "copyPlain": false,
+      "copyThenHideWindow": false,
+      "pastePlain": false,
+      "pasteFilesAsPath": false,
+      "showOriginalPreview": true,
+      "deleteConfirm": true,
+      "deleteFavoriteItems": false,
+      "deleteFavoriteConfirm": true,
+      "deletePinnedItems": false,
+      "deletePinnedConfirm": true,
+      "deleteFavoriteItemsOnlyInFavoriteGroup": true,
+      "autoFavorite": false,
+      "updateOnReuse": false,
+      "sort": "updatedAtDesc",
+      "itemActions": [
+        "copy",
+        "star",
+        "pinItem",
+        "delete"
+      ],
+      "itemActionOrder": [
+        "paste",
+        "pastePlain",
+        "pastePath",
+        "copy",
+        "copyPlain",
+        "openLink",
+        "sendEmail",
+        "reveal",
+        "note",
+        "star",
+        "pinItem",
+        "delete"
+      ]
+    },
+    "display": {
+      "textMaxLines": 3,
+      "imageMaxHeight": 64,
+      "fileMaxCount": 3
+    },
+    "sensitive": {
+      "collectSecrets": true,
+      "redactSecrets": true
+    },
+    "history": {
+      "retention": {
+        "value": 0,
+        "unit": "forever"
+      },
+      "maxCount": 200,
+      "cleanupIntervalHours": 0
+    },
+    "search": {
+      "defaultFocus": false,
+      "clearOnHide": true
+    },
+    "window": {
+      "position": "followCursor",
+      "scrollToTopOnOpen": true,
+      "selectRangeOnOpen": "preserve",
+      "selectCategoryOnOpen": "preserve",
+      "selectGroupOnOpen": "preserve",
+      "lightweightMode": true,
+      "idleDestroySeconds": 60
+    },
+    "preview": {
+      "hoverEnabled": false,
+      "hoverDelayMs": "ms500",
+      "spaceEnabled": true
+    },
+    "feedback": {
+      "copySound": false
+    },
+    "filters": {
+      "excludedAppIds": []
+    }
+  },
+  "onboarding": {
+    "completed": true,
+    "lastStep": 0,
+    "legacyImport": {
+      "checked": true,
+      "imported": false,
+      "importTypes": [],
+      "importedAt": null
+    }
+  },
+  "update": {
+    "autoCheck": false,
+    "frequency": "daily",
+    "includeBeta": false,
+    "includeNightly": false,
+    "lastCheckedAt": null,
+    "skippedVersion": null
+  }
+}

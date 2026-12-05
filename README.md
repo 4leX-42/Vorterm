@@ -26,7 +26,7 @@ Nothing changes until **INSTALL**. Idempotent: re-running leaves what is already
 |---|---|
 | <img src="https://api.iconify.design/lucide/terminal.svg?color=%238b949e" width="18" align="top"> **Core** | PowerShell 7 · Windows Terminal · Git |
 | <img src="https://api.iconify.design/lucide/sparkles.svg?color=%238b949e" width="18" align="top"> **Shell** | oh-my-posh (bundled theme, offline) · JetBrainsMono Nerd Font · PSReadLine · Terminal-Icons · posh-git |
-| <img src="https://api.iconify.design/lucide/layers.svg?color=%238b949e" width="18" align="top"> **Optional** | VS Code · Neovim · 7-Zip · GitHub Desktop · WSL · Node.js LTS · Claude Code · Codex CLI · Antigravity |
+| <img src="https://api.iconify.design/lucide/layers.svg?color=%238b949e" width="18" align="top"> **Optional** | VS Code · Neovim · 7-Zip · GitHub Desktop · WSL · Node.js LTS · Claude Code · Codex CLI · Antigravity · EcoPaste (`-EcoPaste`, Win+V) |
 | <img src="https://api.iconify.design/lucide/columns-3.svg?color=%238b949e" width="18" align="top"> **Multi-pane** | `m2` `m3` `m4` · `-Rows` · `-Claude` · `close 2` · `/commands` |
 | <img src="https://api.iconify.design/lucide/history.svg?color=%238b949e" width="18" align="top"> **Session restore** | Tabs, panes, folders and Claude Code sessions come back after a reboot or crash |
 | <img src="https://api.iconify.design/lucide/rotate-ccw.svg?color=%238b949e" width="18" align="top"> **Reset** | Removes only what Vorterm added; your profile lines and LAB folder stay |

@@ -1,5 +1,5 @@
 # =============================================================
-#  Vorterm 7.5  (WPF GUI)
+#  Vorterm 7.6  (WPF GUI)
 #  Run via INSTALAR.bat (powershell.exe -STA -WindowStyle Hidden)
 #
 #  CLI (sin GUI, desatendido / pruebas):
@@ -15,7 +15,8 @@
 #    -ClaudeConfig : claude code config (bypassPermissions siempre, plugins/MCP essentials,
 #                    barra de estado, segundo perfil, carpeta claude-lab); implica -ClaudeCode -Node
 #    -Codex        : Codex CLI (winget) con los plugins, MCP y skills de Claude Code
-#    -Reset       : deshace la configuracion Vorterm (perfiles, modulos, WT)
+#    -EcoPaste     : EcoPaste (winget) como portapapeles Win+V; reinicia el Explorador
+#    -Reset       : deshace la configuracion Vorterm (perfiles, modulos, WT, EcoPaste)
 # =============================================================
 
 [CmdletBinding()]
@@ -32,11 +33,12 @@ param(
     [switch]$NoRestore,
     [switch]$ClaudeConfig,
     [switch]$Codex,
+    [switch]$EcoPaste,
     [switch]$Reset,
     [switch]$NoElevate
 )
 
-$script:VortermVersion = '7.5'
+$script:VortermVersion = '7.6'
 
 # ------ PSModulePath de Windows PowerShell ---------------------
 # Lanzado desde pwsh 7 (comando de una linea pegado en pwsh) o con un PSModulePath de
@@ -865,6 +867,13 @@ $InstallLogic = {
             if (Test-Optional 'codex' @()) {
                 Write-Log "  [OK] Codex CLI already installed"
             } else { $pkgs += @{ Id='OpenAI.Codex'; Name='Codex CLI' } }
+        }
+        if ($opts.EcoPaste) {
+            if (Test-Optional $null @("$env:ProgramFiles\EcoPaste\EcoPaste.exe",
+                                      "$env:LOCALAPPDATA\EcoPaste\EcoPaste.exe",
+                                      "$env:LOCALAPPDATA\Programs\EcoPaste\EcoPaste.exe")) {
+                Write-Log "  [OK] EcoPaste already installed"
+            } else { $pkgs += @{ Id='EcoPaste.EcoPaste'; Name='EcoPaste' } }
         }
         if ($opts.Antigravity) {
             if (Test-Optional 'antigravity' @("$env:LOCALAPPDATA\Programs\Antigravity\Antigravity.exe")) {
@@ -2231,6 +2240,21 @@ if (-not `$global:__VortermStarted) {
                 }
             }
         }
+        # ---- EcoPaste: Win+V clipboard --------------------------------------
+        if ($opts.EcoPaste) {
+            Set-Status 'EcoPaste: Win+V clipboard' 89
+            try {
+                if (-not $opts.EcoPasteScript -or -not (Test-Path -LiteralPath $opts.EcoPasteScript)) {
+                    throw 'ecopaste\Set-VortermEcoPaste.ps1 is missing'
+                }
+                Write-Log $(if ($DRY) { '  [DRY] EcoPaste would restart Explorer.' } else { '  [!!] EcoPaste will restart Explorer.' })
+                $ep = & $opts.EcoPasteScript -DryRun:$DRY -RestartExplorer -PassThru -Log { param($m) Write-Log $m }
+                if (-not $ep.Ok) { $script:failures += @($ep.Failures | ForEach-Object { "ecopaste-config:$_" }) }
+            } catch {
+                Write-Log "  [!!] EcoPaste config: $($_.Exception.Message)"
+                $script:failures += 'ecopaste-config'
+            }
+        }
         # term-restore (fuera de Vorterm), no se duplica.
         if ($opts.Restore) {
             Set-Status 'Session restore' 90
@@ -2478,6 +2502,9 @@ if (-not `$global:__VortermStarted) {
         if ($opts.MultiPane) { Write-Log "Multi-pane: m2 / m3 / m4 [-Rows] [-Claude], close N, /commands." }
         if ($opts.Restore) { Write-Log "Session restore: tras reiniciar, Windows Terminal reabre los paneles en su carpeta y retoma Claude." }
         if ($opts.Lab) { Write-Log "LAB: abre $(Join-Path $opts.LabRoot 'LAB')\README.md para empezar." }
+        if ($opts.EcoPaste -and -not $DRY -and -not ($script:failures -like 'ecopaste-config*')) {
+            Write-Log "EcoPaste: Win+V clipboard configured."
+        }
         if ($opts.LogFile) { Write-Log "Log completo: $($opts.LogFile)" }
 
     } catch {
@@ -2952,6 +2979,21 @@ $ResetLogic = {
             }
         }
 
+        # ---- 6. EcoPaste ---------------------------------
+        if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Vorterm\ecopaste-state.json')) {
+            Set-Status 'EcoPaste' 95
+            try {
+                if (-not $opts.EcoPasteScript -or -not (Test-Path -LiteralPath $opts.EcoPasteScript)) {
+                    throw 'ecopaste\Set-VortermEcoPaste.ps1 is missing'
+                }
+                $ep = & $opts.EcoPasteScript -Remove -DryRun:$DRY -PassThru -Log { param($m) Write-Log $m }
+                if (-not $ep.Ok) { $failures += @($ep.Failures | ForEach-Object { "ecopaste-config:$_" }) }
+            } catch {
+                Write-Log "  [!!] EcoPaste reset: $($_.Exception.Message)"
+                $failures += 'ecopaste-config'
+            }
+        }
+
         Set-Status $(if ($DRY) { 'Dry run done' } else { 'Done' }) 100
         $elapsed = (Get-Date) - $started
         Write-Log ""
@@ -3043,6 +3085,9 @@ if ($PSScriptRoot) { $script:RestoreSrc = Join-Path $PSScriptRoot 'restore' }
 $script:ClaudeCfgScript = $null
 if ($PSScriptRoot) { $script:ClaudeCfgScript = Join-Path $PSScriptRoot 'claude\Set-VortermClaude.ps1' }
 
+$script:EcoPasteScript = $null
+if ($PSScriptRoot) { $script:EcoPasteScript = Join-Path $PSScriptRoot 'ecopaste\Set-VortermEcoPaste.ps1' }
+
 if ($NoGui) {
     $sync = @{
         NoGui       = $true
@@ -3055,6 +3100,7 @@ if ($NoGui) {
             CleanHistory = $false
             CleanModules = $true
             CleanWT      = $true
+            EcoPasteScript = $script:EcoPasteScript
             DryRun       = [bool]$DryRun
         }
         & $ResetLogic
@@ -3087,6 +3133,8 @@ if ($NoGui) {
         ClaudeConfig = [bool]$ClaudeConfig
         ClaudeCfgScript = $script:ClaudeCfgScript
         Codex        = [bool]$Codex
+        EcoPaste     = [bool]$EcoPaste
+        EcoPasteScript = $script:EcoPasteScript
         Antigravity  = $false
         Node         = [bool]$Node -or [bool]$ClaudeConfig
         Lab          = [bool]$LabRoot
@@ -3115,7 +3163,7 @@ if ($NoGui) {
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Vorterm 7.5"
+        Title="Vorterm 7.6"
         Height="940" Width="1700"
         MinHeight="560" MinWidth="980"
         WindowStartupLocation="CenterScreen"
@@ -3617,7 +3665,7 @@ if ($NoGui) {
             <DropShadowEffect Color="#fcee0a" BlurRadius="22" ShadowDepth="0" Opacity="0.7"/>
           </TextBlock.Effect>
         </TextBlock>
-        <TextBlock Text="VII.5"
+        <TextBlock Text="VII.6"
                    FontFamily="JetBrains Mono, Cascadia Mono, Consolas"
                    FontSize="12" Foreground="{StaticResource Muted}"
                    HorizontalAlignment="Center" Margin="0,4,0,0"/>
@@ -3663,6 +3711,8 @@ if ($NoGui) {
               <CheckBox x:Name="cb_github"  Content="github desktop" IsChecked="False"/>
               <CheckBox x:Name="cb_wsl"     Content="wsl"            IsChecked="False"
                         ToolTip="Instala WSL2 + Ubuntu. Puede requerir reinicio."/>
+              <CheckBox x:Name="cb_ecopaste" Content="ecopaste"      IsChecked="False"
+                        ToolTip="Gestor de portapapeles (winget EcoPaste.EcoPaste) en Win+V: 200 elementos sin caducidad, pegar con un clic.&#10;Arranca con una tarea programada al iniciar sesion y cada 5 min si se cierra. Reinicia el Explorador."/>
             </UniformGrid>
             <TextBlock Text="AI AGENTS" Style="{StaticResource GroupLabel}"/>
             <UniformGrid Columns="2">
@@ -3860,7 +3910,7 @@ $controls = @{}
 foreach ($n in 'PathBox','BrowseBtn','LogBox','Progress','StatusText','ExitBtn','ResetBtn','InstallBtn','PauseBtn',
                'PathsPanel','RootScroll','RootGrid',
                'cb_vscode','cb_neovim','cb_7zip','cb_github','cb_wsl',
-               'cb_claude','cb_claudecfg','cb_codex','cb_antigrav','cb_node','cb_multipane','cb_restore','cb_lab',
+               'cb_claude','cb_claudecfg','cb_codex','cb_ecopaste','cb_antigrav','cb_node','cb_multipane','cb_restore','cb_lab',
                'SetupPanel','LabPanel','LabPathBox','LabBrowseBtn','LabTarget',
                'StartupRow','ConfigRow','OptionsBtn',
                'cb_clean_profile','cb_clean_wt','cb_clean_modules','cb_clean_history') {
@@ -4256,6 +4306,8 @@ $controls.InstallBtn.Add_Click({
         ClaudeConfig = [bool]$controls.cb_claudecfg.IsChecked
         ClaudeCfgScript = $script:ClaudeCfgScript
         Codex        = $controls.cb_codex.IsChecked
+        EcoPaste     = $controls.cb_ecopaste.IsChecked
+        EcoPasteScript = $script:EcoPasteScript
         Antigravity  = $controls.cb_antigrav.IsChecked
         Node         = $controls.cb_node.IsChecked
         MultiPane    = $controls.cb_multipane.IsChecked
@@ -4339,6 +4391,8 @@ Deep terminal reset. Se hara lo siguiente (segun checkbox):
  - Terminal modules: quita las copias de usuario de Terminal-Icons, posh-git y PSReadLine que instala Vorterm, y el paquete winget de oh-my-posh.
  - Windows Terminal settings.json: vuelve al estado anterior a Vorterm (guardando el actual en .before-reset-*). Sin esa copia, quita solo lo de Vorterm: perfil Mosaic, atajos Vorterm, fondo/icono y claves del perfil PS7.
 
+ - EcoPaste (si Vorterm lo configuro): quita su tarea y restaura el registro de Win+V. Conserva la app, ajustes e historial.
+
 NUNCA se tocan: otros modulos (Az, Graph, EXO, Teams, PnP, Pester...), tu carpeta LAB, ni las apps PowerShell 7, Git, Windows Terminal y Nerd Font.
 
 Continuar?
@@ -4356,6 +4410,7 @@ Continuar?
         CleanHistory = $controls.cb_clean_history.IsChecked
         CleanModules = $controls.cb_clean_modules.IsChecked
         CleanWT      = $controls.cb_clean_wt.IsChecked
+        EcoPasteScript = $script:EcoPasteScript
         DryRun       = $false
     }
 
