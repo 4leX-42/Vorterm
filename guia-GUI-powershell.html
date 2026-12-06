@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<title>Vorterm 7.2 — guia de uso</title>
+<title>Vorterm 7.7 — guia de uso</title>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style>
 :root {
@@ -183,8 +183,8 @@ details.dev .dev-body { padding: 0 22px 22px; border-top: 1px solid var(--border
 <main>
 
 <header class="hero">
-  <div class="tag">v7.0 / vorterm</div>
-  <h1>Vorterm 7.2</h1>
+  <div class="tag">v7.7 / vorterm</div>
+  <h1>Vorterm 7.7</h1>
   <p>Setup de Windows Terminal + PowerShell 7 + oh-my-posh + Nerd Font, en un GUI. Profile optimizado, cache OMP, lazy load de modulos. Esta guia: como usarlo, donde estan las cosas, como cambiar el tema.</p>
 </header>
 
@@ -203,10 +203,13 @@ details.dev .dev-body { padding: 0 22px 22px; border-top: 1px solid var(--border
 <h2 id="instalar"><span class="num">02</span>Instalar</h2>
 <ol>
 <li>Doble click en <code>INSTALAR.bat</code> (o ejecutar <code>setup_terminal.ps1</code> en pwsh elevada).</li>
-<li>En la GUI: marcar componentes, pulsar <b>Run</b>.</li>
-<li>Cerrar todas las ventanas de Windows Terminal y reabrir.</li>
+<li>Elige <b>Full setup</b> o <b>Apps only</b>, marca los componentes y pulsa <b>Install</b>.</li>
+<li>Si elegiste <b>Full setup</b>, vuelve a abrir Windows Terminal para cargar la fuente y el tema.</li>
 </ol>
-<div class="callout warn"><span class="label">reabrir</span>Tras instalar, <b>cierra todas</b> las ventanas WT. Una sola pestaña abierta puede mantener el font/theme viejos cargados.</div>
+<p><b>Apps only</b> instala y configura las aplicaciones que marques sin modificar la terminal.
+Snow Shot usa Win+Mayús+S o Impr Pant para capturar y Ctrl+Impr Pant para extraer texto.
+Al configurar Snow Shot se reinicia el Explorador y el atajo de Windows Win+S queda desactivado.
+Si marcas también EcoPaste, el Explorador solo se reinicia una vez.</p>
 
 <!-- ========================================================== -->
 <h2 id="vorterm-paths"><span class="num">03</span>Rutas clave</h2>
@@ -452,7 +455,7 @@ C20,powershell,ps.before-show,,"$window.Add_Loaded({ $ctrl.ConsoleIn.Focus() })"
 </details>
 
 <footer>
-  Vorterm 7.2 — generado por <code>setup_terminal.ps1</code>. Profile + cache OMP por hash, lazy load posh-git/Terminal-Icons, font detect via DirectWrite typographic family.
+  Vorterm 7.7 — generado por <code>setup_terminal.ps1</code>. Profile + cache OMP por hash, lazy load posh-git/Terminal-Icons, font detect via DirectWrite typographic family.
 </footer>
 
 </main>
