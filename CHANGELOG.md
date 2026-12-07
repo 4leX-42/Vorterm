@@ -1,5 +1,22 @@
 # Changelog
 
+## 7.7 - 2026-12-06
+
+### Added
+- **snow shot** (`-SnowShot` unattended) captures with Win+Shift+S or Print and reads
+  text with Ctrl+Print. Vorterm backs up the app configuration, turns off global mouse
+  shortcuts and sets the Windows Screenshots folder as the save location. A least-privilege
+  logon task starts Snow Shot in the tray at sign-in. Its own Run entry is turned off: the
+  Run key depends on Explorer and is skipped when Explorer hangs at sign-in.
+- **Apps only** (`-AppsOnly` unattended) installs the selected apps with their Vorterm
+  configuration. The installer skips terminal setup, modules, profiles and workspace options.
+
+### Changed
+- Selecting both EcoPaste and Snow Shot restarts Explorer once. Snow Shot also frees Print
+  Screen from Snipping Tool and disables the Windows Win+S shortcut.
+- Reset restores the Windows shortcut settings and keeps the apps, their settings and history.
+  Module and oh-my-posh cleanup uses installation markers recorded from 7.7 onward.
+
 ## 7.6 - 2026-12-05
 
 ### Added

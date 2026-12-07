@@ -1,5 +1,5 @@
 # =============================================================
-#  Vorterm 7.6  (WPF GUI)
+#  Vorterm 7.7  (WPF GUI)
 #  Run via INSTALAR.bat (powershell.exe -STA -WindowStyle Hidden)
 #
 #  CLI (sin GUI, desatendido / pruebas):
@@ -16,7 +16,9 @@
 #                    barra de estado, segundo perfil, carpeta claude-lab); implica -ClaudeCode -Node
 #    -Codex        : Codex CLI (winget) con los plugins, MCP y skills de Claude Code
 #    -EcoPaste     : EcoPaste (winget) como portapapeles Win+V; reinicia el Explorador
-#    -Reset       : deshace la configuracion Vorterm (perfiles, modulos, WT, EcoPaste)
+#    -SnowShot     : Snow Shot (winget) para capturas con OCR; reinicia el Explorador
+#    -AppsOnly     : solo aplicaciones seleccionadas, sin configurar la terminal
+#    -Reset        : deshace la configuracion Vorterm
 # =============================================================
 
 [CmdletBinding()]
@@ -35,10 +37,17 @@ param(
     [switch]$Codex,
     [switch]$EcoPaste,
     [switch]$Reset,
-    [switch]$NoElevate
+    [switch]$NoElevate,
+    [switch]$SnowShot,
+    [switch]$AppsOnly,
+    [switch]$Git,
+    [switch]$Neovim,
+    [switch]$SevenZip,
+    [switch]$GitHubDesktop,
+    [switch]$Antigravity
 )
 
-$script:VortermVersion = '7.6'
+$script:VortermVersion = '7.7'
 
 # ------ PSModulePath de Windows PowerShell ---------------------
 # Lanzado desde pwsh 7 (comando de una linea pegado en pwsh) o con un PSModulePath de
@@ -660,7 +669,14 @@ $InstallLogic = {
 
         Write-Log "============================================================"
         Write-Log "  Vorterm $($opts.Version) install  $($started.ToString('yyyy-MM-dd HH:mm:ss'))"
-        Write-Log "  Startup dir: $($opts.WorkDir)"
+        if ($opts.AppsOnly) {
+            Write-Log '  Mode: Apps only'
+            foreach ($key in 'Pwsh','WT','Font','OMP','WSL','ClaudeCode','ClaudeConfig','Codex','Node','Lab') {
+                $opts[$key] = $false
+            }
+        } else {
+            Write-Log "  Startup dir: $($opts.WorkDir)"
+        }
         if ($opts.LogFile) { Write-Log "  Log file:    $($opts.LogFile)" }
         if ($DRY) {
         Write-Log "  MODO DRY RUN - simulacion, no se modifica NADA"
@@ -675,113 +691,115 @@ $InstallLogic = {
             [Security.Principal.WindowsIdentity]::GetCurrent()
             ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
         Write-Log ("  [{0}] admin rights: {1}" -f $(if($isAdmin){'OK'}else{'..'}), $isAdmin)
-        if (-not $isAdmin) {
+        if (-not $isAdmin -and -not $opts.AppsOnly) {
             Write-Log "  [..] sin admin (cuenta estandar o UAC cancelado): PowerShell 7 y oh-my-posh usaran la version portable si winget falla"
         }
 
         $hasWinget = [bool](Get-Command winget -ErrorAction SilentlyContinue)
         Write-Log ("  [{0}] winget available" -f $(if($hasWinget){'OK'}else{'!!'}))
 
-        function Find-Pwsh {
-            @(
-                (Get-Command pwsh -ErrorAction SilentlyContinue | Select-Object -First 1).Source,
-                "$env:ProgramFiles\PowerShell\7\pwsh.exe",
-                "${env:ProgramFiles(x86)}\PowerShell\7\pwsh.exe",
-                "$env:LOCALAPPDATA\Microsoft\PowerShell\7\pwsh.exe"
-            ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
-        }
-        $pwshExe = Find-Pwsh
-        Write-Log ("  [{0}] pwsh.exe: {1}" -f $(if($pwshExe){'OK'}else{'..'}), $(if($pwshExe){$pwshExe}else{'(not yet installed)'}))
-
-        # ---- Workdir -------------------------------------
-        Set-Status 'Workdir' 5
-        if (-not (Test-Path $opts.WorkDir)) {
-            if ($DRY) {
-                Write-Log "  [DRY] crearia dir: $($opts.WorkDir)"
-            } else {
-                try {
-                    New-Item -ItemType Directory -Path $opts.WorkDir -Force | Out-Null
-                    Write-Log "  [OK] created: $($opts.WorkDir)"
-                } catch {
-                    Write-Log "  [!!] could not create, fallback to Documents"
-                    $opts.WorkDir = Join-Path $env:USERPROFILE 'Documents'
-                }
+        if (-not $opts.AppsOnly) {
+            function Find-Pwsh {
+                @(
+                    (Get-Command pwsh -ErrorAction SilentlyContinue | Select-Object -First 1).Source,
+                    "$env:ProgramFiles\PowerShell\7\pwsh.exe",
+                    "${env:ProgramFiles(x86)}\PowerShell\7\pwsh.exe",
+                    "$env:LOCALAPPDATA\Microsoft\PowerShell\7\pwsh.exe"
+                ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
             }
-        } else { Write-Log "  [OK] dir exists" }
+            $pwshExe = Find-Pwsh
+            Write-Log ("  [{0}] pwsh.exe: {1}" -f $(if($pwshExe){'OK'}else{'..'}), $(if($pwshExe){$pwshExe}else{'(not yet installed)'}))
 
-        # ---- Execution policy ----------------------------
-        if ($opts.Policy) {
-            Set-Status 'Policy' 8
-            try {
-                # INSTALAR.bat lanza con -ExecutionPolicy Bypass (scope Process), asi que
-                # Get-ExecutionPolicy sin scope siempre dice Bypass. Lo que vera una
-                # terminal nueva es la combinacion CurrentUser/LocalMachine (+ GPO).
-                $gpo = @('MachinePolicy','UserPolicy') | ForEach-Object { Get-ExecutionPolicy -Scope $_ } |
-                       Where-Object { $_ -ne 'Undefined' } | Select-Object -First 1
-                $eff = Get-ExecutionPolicy -Scope CurrentUser
-                if ($eff -eq 'Undefined') { $eff = Get-ExecutionPolicy -Scope LocalMachine }
-                if ($gpo) {
-                    Write-Log "  [..] policy fijada por GPO: $gpo (no se cambia)"
-                } elseif ($eff -in @('Restricted','AllSigned','Undefined')) {
-                    if ($DRY) {
-                        Write-Log "  [DRY] policy CurrentUser -> RemoteSigned (actual: $eff)"
-                    } else {
-                        # Con Bypass en el scope Process (INSTALAR.bat) PowerShell guarda el
-                        # valor pero lanza "overridden by a policy defined at a more specific
-                        # scope": lo que cuenta es releer CurrentUser despues.
-                        try { Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned -Force -ErrorAction Stop } catch {}
-                        if ((Get-ExecutionPolicy -Scope CurrentUser) -eq 'RemoteSigned') {
-                            Write-Log "  [OK] policy CurrentUser -> RemoteSigned"
-                        } else {
-                            Write-Log "  [!!] no se pudo fijar CurrentUser -> RemoteSigned (directiva del equipo?)"
-                            $script:failures += 'policy'
-                        }
-                    }
-                } else {
-                    Write-Log "  [OK] policy already $eff"
-                }
-            } catch { Write-Log "  [!!] policy: $($_.Exception.Message)" }
-        }
-
-        # ---- PSGallery prep ------------------------------
-        Set-Status 'PSGallery' 12
-        # Without the NuGet provider, Set-PSRepository / Save-Module on 5.1 ask
-        # "install NuGet? [Y/N]" and wait forever (offline, proxy, DNS down).
-        # $galleryOk = $false skips them instead.
-        $galleryOk = $true
-        try {
-            [Net.ServicePointManager]::SecurityProtocol =
-                [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-
-            if (-not (Get-PackageProvider -Name NuGet -ListAvailable -ErrorAction SilentlyContinue |
-                      Where-Object Version -ge '2.8.5.201')) {
+            # ---- Workdir -------------------------------------
+            Set-Status 'Workdir' 5
+            if (-not (Test-Path $opts.WorkDir)) {
                 if ($DRY) {
-                    Write-Log "  [DRY] instalaria NuGet provider >= 2.8.5.201"
+                    Write-Log "  [DRY] crearia dir: $($opts.WorkDir)"
                 } else {
                     try {
-                        Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser -ErrorAction Stop | Out-Null
-                    } catch {}
-                    if (Get-PackageProvider -Name NuGet -ListAvailable -ErrorAction SilentlyContinue |
-                        Where-Object Version -ge '2.8.5.201') {
-                        Write-Log "  [OK] NuGet provider installed"
-                    } else {
-                        $galleryOk = $false
-                        Write-Log "  [!!] NuGet provider could not be installed (no Internet / proxy?): PowerShell Gallery modules skipped"
+                        New-Item -ItemType Directory -Path $opts.WorkDir -Force | Out-Null
+                        Write-Log "  [OK] created: $($opts.WorkDir)"
+                    } catch {
+                        Write-Log "  [!!] could not create, fallback to Documents"
+                        $opts.WorkDir = Join-Path $env:USERPROFILE 'Documents'
                     }
                 }
-            } else { Write-Log "  [OK] NuGet provider" }
+            } else { Write-Log "  [OK] dir exists" }
 
-            if (-not $galleryOk) {
-                # nothing else: trusting PSGallery would prompt for NuGet
-            } elseif ((Get-PSRepository -Name PSGallery -ErrorAction SilentlyContinue).InstallationPolicy -ne 'Trusted') {
-                if ($DRY) {
-                    Write-Log "  [DRY] PSGallery -> Trusted"
-                } else {
-                    Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
-                    Write-Log "  [OK] PSGallery -> Trusted"
-                }
-            } else { Write-Log "  [OK] PSGallery trusted" }
-        } catch { Write-Log "  [!!] gallery: $($_.Exception.Message)" }
+            # ---- Execution policy ----------------------------
+            if ($opts.Policy) {
+                Set-Status 'Policy' 8
+                try {
+                    # INSTALAR.bat lanza con -ExecutionPolicy Bypass (scope Process), asi que
+                    # Get-ExecutionPolicy sin scope siempre dice Bypass. Lo que vera una
+                    # terminal nueva es la combinacion CurrentUser/LocalMachine (+ GPO).
+                    $gpo = @('MachinePolicy','UserPolicy') | ForEach-Object { Get-ExecutionPolicy -Scope $_ } |
+                           Where-Object { $_ -ne 'Undefined' } | Select-Object -First 1
+                    $eff = Get-ExecutionPolicy -Scope CurrentUser
+                    if ($eff -eq 'Undefined') { $eff = Get-ExecutionPolicy -Scope LocalMachine }
+                    if ($gpo) {
+                        Write-Log "  [..] policy fijada por GPO: $gpo (no se cambia)"
+                    } elseif ($eff -in @('Restricted','AllSigned','Undefined')) {
+                        if ($DRY) {
+                            Write-Log "  [DRY] policy CurrentUser -> RemoteSigned (actual: $eff)"
+                        } else {
+                            # Con Bypass en el scope Process (INSTALAR.bat) PowerShell guarda el
+                            # valor pero lanza "overridden by a policy defined at a more specific
+                            # scope": lo que cuenta es releer CurrentUser despues.
+                            try { Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned -Force -ErrorAction Stop } catch {}
+                            if ((Get-ExecutionPolicy -Scope CurrentUser) -eq 'RemoteSigned') {
+                                Write-Log "  [OK] policy CurrentUser -> RemoteSigned"
+                            } else {
+                                Write-Log "  [!!] no se pudo fijar CurrentUser -> RemoteSigned (directiva del equipo?)"
+                                $script:failures += 'policy'
+                            }
+                        }
+                    } else {
+                        Write-Log "  [OK] policy already $eff"
+                    }
+                } catch { Write-Log "  [!!] policy: $($_.Exception.Message)" }
+            }
+
+            # ---- PSGallery prep ------------------------------
+            Set-Status 'PSGallery' 12
+            # Without the NuGet provider, Set-PSRepository / Save-Module on 5.1 ask
+            # "install NuGet? [Y/N]" and wait forever (offline, proxy, DNS down).
+            # $galleryOk = $false skips them instead.
+            $galleryOk = $true
+            try {
+                [Net.ServicePointManager]::SecurityProtocol =
+                    [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+                if (-not (Get-PackageProvider -Name NuGet -ListAvailable -ErrorAction SilentlyContinue |
+                          Where-Object Version -ge '2.8.5.201')) {
+                    if ($DRY) {
+                        Write-Log "  [DRY] instalaria NuGet provider >= 2.8.5.201"
+                    } else {
+                        try {
+                            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser -ErrorAction Stop | Out-Null
+                        } catch {}
+                        if (Get-PackageProvider -Name NuGet -ListAvailable -ErrorAction SilentlyContinue |
+                            Where-Object Version -ge '2.8.5.201') {
+                            Write-Log "  [OK] NuGet provider installed"
+                        } else {
+                            $galleryOk = $false
+                            Write-Log "  [!!] NuGet provider could not be installed (no Internet / proxy?): PowerShell Gallery modules skipped"
+                        }
+                    }
+                } else { Write-Log "  [OK] NuGet provider" }
+
+                if (-not $galleryOk) {
+                    # nothing else: trusting PSGallery would prompt for NuGet
+                } elseif ((Get-PSRepository -Name PSGallery -ErrorAction SilentlyContinue).InstallationPolicy -ne 'Trusted') {
+                    if ($DRY) {
+                        Write-Log "  [DRY] PSGallery -> Trusted"
+                    } else {
+                        Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+                        Write-Log "  [OK] PSGallery -> Trusted"
+                    }
+                } else { Write-Log "  [OK] PSGallery trusted" }
+            } catch { Write-Log "  [!!] gallery: $($_.Exception.Message)" }
+        }
 
         # ---- Winget packages (SECUENCIAL + retry) --------
         # Antes iban en paralelo: los instaladores MSI chocan entre si
@@ -832,7 +850,7 @@ $InstallLogic = {
         }
         if ($opts.OMP) {
             if (Test-Optional 'oh-my-posh' @("$env:LOCALAPPDATA\Programs\oh-my-posh\bin\oh-my-posh.exe",
-                                              "$env:LOCALAPPDATA\Microsoft\WindowsApps\oh-my-posh.exe")) {
+                                              "$env:LOCALAPPDATA\Microsoft\WindowsApps\oh-my-posh.exe", "$env:ProgramFiles\oh-my-posh\bin\oh-my-posh.exe")) {
                 Write-Log "  [OK] oh-my-posh already installed"
             } else { $pkgs += @{ Id='JanDeDobbeleer.OhMyPosh'; Name='oh-my-posh' } }
         }
@@ -875,6 +893,11 @@ $InstallLogic = {
                 Write-Log "  [OK] EcoPaste already installed"
             } else { $pkgs += @{ Id='EcoPaste.EcoPaste'; Name='EcoPaste' } }
         }
+        if ($opts.SnowShot) {
+            if (Test-Optional $null @("$env:ProgramFiles\SnowShot\bin\snow_shot.exe")) {
+                Write-Log "  [OK] Snow Shot already installed"
+            } else { $pkgs += @{ Id='mg-chao.snow-shot'; Name='Snow Shot' } }
+        }
         if ($opts.Antigravity) {
             if (Test-Optional 'antigravity' @("$env:LOCALAPPDATA\Programs\Antigravity\Antigravity.exe")) {
                 Write-Log "  [OK] Antigravity already installed"
@@ -889,7 +912,7 @@ $InstallLogic = {
 
         if ($hasWinget -and $pkgs.Count -gt 0 -and $DRY) {
             foreach ($p in $pkgs) {
-                Write-Log "  [DRY] winget install --id $($p.Id) -e --silent   ($($p.Name))"
+                Write-Log "  [DRY] winget install --id $($p.Id) -e --silent --source winget   ($($p.Name))"
             }
         } elseif ($hasWinget -and $pkgs.Count -gt 0) {
             Write-Log "  [..] installing $($pkgs.Count) packages (sequential, reliable)..."
@@ -957,6 +980,11 @@ $InstallLogic = {
 
                 if ($okCodes -contains $code) {
                     Write-Log ("  [OK] {0}" -f $p.Name)
+                    if ($p.Id -eq 'JanDeDobbeleer.OhMyPosh' -and $code -eq 0) {
+                        $owned = Join-Path $env:LOCALAPPDATA 'Vorterm\oh-my-posh-installed'
+                        New-Item -ItemType Directory -Path (Split-Path -Parent $owned) -Force | Out-Null
+                        New-Item -ItemType File -Path $owned -Force | Out-Null
+                    }
                 } else {
                     $hint = ''
                     if ($code -eq -2147023838) { $hint = ' - servicio de Windows deshabilitado (Windows Installer): se probara la version portable' }
@@ -988,8 +1016,10 @@ $InstallLogic = {
             }
         } elseif (-not $hasWinget -and $pkgs.Count) {
             Write-Log "  [!!] winget missing, skipping all packages"
+            if ($opts.AppsOnly -and -not $DRY) { $script:failures += 'winget' }
         }
 
+        function Invoke-TerminalSetup {
         # ---- Font fallback: descarga directa si winget no la dejo instalada ---
         # En equipos nuevos winget a veces falla con la fuente (source desactualizado,
         # scope maquina sin admin...). Plan B: zip oficial de nerd-fonts e instalacion
@@ -1241,10 +1271,8 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr hWnd, uint M
                     return
                 }
                 if (-not (Test-Path $ps7Mod)) { New-Item -ItemType Directory -Path $ps7Mod -Force | Out-Null }
-                if ((Test-Path $modDir) -and -not $have) {
-                    Write-Log "  [..] $Name dir empty/corrupt, re-installing"
-                    Remove-Item $modDir -Recurse -Force -ErrorAction SilentlyContinue
-                }
+                $versionsBefore = @(Get-ChildItem -LiteralPath $modDir -Directory -ErrorAction SilentlyContinue |
+                    Select-Object -ExpandProperty Name)
 
                 Write-Log ("  [..] {0} {1} -> {2}" -f $Name,$Version,$ps7Mod)
                 $verArg = if ($Version) { "-RequiredVersion '$Version'" } else { '' }
@@ -1264,6 +1292,9 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr hWnd, uint M
                     if ($Version) { $saveArgs.RequiredVersion = $Version }
                     Save-Module @saveArgs
                 }
+                Get-ChildItem -LiteralPath $modDir -Directory |
+                    Where-Object { $_.Name -notin $versionsBefore } |
+                    ForEach-Object { New-Item -ItemType File -Path (Join-Path $_.FullName '.vorterm-installed') -Force | Out-Null }
                 Write-Log "  [OK] $Name installed"
             } catch {
                 Write-Log "  [!!] ${Name}: $($_.Exception.Message)"
@@ -2240,21 +2271,6 @@ if (-not `$global:__VortermStarted) {
                 }
             }
         }
-        # ---- EcoPaste: Win+V clipboard --------------------------------------
-        if ($opts.EcoPaste) {
-            Set-Status 'EcoPaste: Win+V clipboard' 89
-            try {
-                if (-not $opts.EcoPasteScript -or -not (Test-Path -LiteralPath $opts.EcoPasteScript)) {
-                    throw 'ecopaste\Set-VortermEcoPaste.ps1 is missing'
-                }
-                Write-Log $(if ($DRY) { '  [DRY] EcoPaste would restart Explorer.' } else { '  [!!] EcoPaste will restart Explorer.' })
-                $ep = & $opts.EcoPasteScript -DryRun:$DRY -RestartExplorer -PassThru -Log { param($m) Write-Log $m }
-                if (-not $ep.Ok) { $script:failures += @($ep.Failures | ForEach-Object { "ecopaste-config:$_" }) }
-            } catch {
-                Write-Log "  [!!] EcoPaste config: $($_.Exception.Message)"
-                $script:failures += 'ecopaste-config'
-            }
-        }
         # term-restore (fuera de Vorterm), no se duplica.
         if ($opts.Restore) {
             Set-Status 'Session restore' 90
@@ -2477,6 +2493,51 @@ if (-not `$global:__VortermStarted) {
             }
         }
 
+        }
+        if (-not $opts.AppsOnly) { Invoke-TerminalSetup }
+
+        # Apply both Windows shortcut changes before the single Explorer restart.
+        $appConfig = @{ EcoPasteAttempted = $false; ExplorerRestartAttempted = $false }
+        function Invoke-EcoPasteConfig {
+            $appConfig.EcoPasteAttempted = $true
+            Set-Status 'EcoPaste: Win+V clipboard' 98
+            try {
+                if (-not $opts.EcoPasteScript -or -not (Test-Path -LiteralPath $opts.EcoPasteScript)) {
+                    throw 'ecopaste\Set-VortermEcoPaste.ps1 is missing'
+                }
+                $ep = & $opts.EcoPasteScript -DryRun:$DRY -RestartExplorer -PassThru -Log { param($m) Write-Log $m }
+                $appConfig.ExplorerRestartAttempted = $ep.ExplorerRestartAttempted
+                if (-not $ep.Ok) { $script:failures += @($ep.Failures | ForEach-Object { "ecopaste-config:$_" }) }
+            } catch {
+                Write-Log "  [!!] EcoPaste config: $($_.Exception.Message)"
+                $script:failures += 'ecopaste-config'
+            }
+        }
+        if ($opts.SnowShot -or $opts.EcoPaste) {
+            Write-Log $(if ($DRY) { '  [DRY] App shortcut setup would restart Explorer.' } else { '  [!!] App shortcut setup will restart Explorer.' })
+        }
+        if ($opts.SnowShot) {
+            Set-Status 'Snow Shot: screenshots and OCR' 98
+            try {
+                if (-not $opts.SnowShotScript -or -not (Test-Path -LiteralPath $opts.SnowShotScript)) {
+                    throw 'snowshot\Set-VortermSnowShot.ps1 is missing'
+                }
+                $snowArgs = @{ DryRun = $DRY; PassThru = $true; RestartExplorer = $true; Log = { param($m) Write-Log $m } }
+                if ($opts.EcoPaste) {
+                    $snowArgs.BeforeLaunch = {
+                        Invoke-EcoPasteConfig
+                        return $appConfig.ExplorerRestartAttempted
+                    }
+                }
+                $snow = & $opts.SnowShotScript @snowArgs
+                if (-not $snow.Ok) { $script:failures += @($snow.Failures | ForEach-Object { "snowshot-config:$_" }) }
+            } catch {
+                Write-Log "  [!!] Snow Shot config: $($_.Exception.Message)"
+                $script:failures += 'snowshot-config'
+            }
+        }
+        if ($opts.EcoPaste -and -not $appConfig.EcoPasteAttempted) { Invoke-EcoPasteConfig }
+
         # ---- Done ----------------------------------------
         Set-Status $(if ($DRY) { 'Dry run done' } else { 'Done' }) 100
         $elapsed = (Get-Date) - $started
@@ -2495,15 +2556,20 @@ if (-not `$global:__VortermStarted) {
         Write-Log ("  Elapsed: {0:N1}s" -f $elapsed.TotalSeconds)
         Write-Log "============================================================"
         Write-Log ""
-        Write-Log "Reinicia Windows Terminal para cargar fuente + tema."
-        if ($opts.Elevate) { Write-Log "Aviso: pestanas PS7 elevadas -> UAC por pestana." }
-        Write-Log "Glifos como cajas? WT Settings -> PowerShell -> Appearance -> Font -> Nerd Font."
-        Write-Log "Helpers: html, open, serve, sudo, touch, profile, SysInfo, Update-Modules."
-        if ($opts.MultiPane) { Write-Log "Multi-pane: m2 / m3 / m4 [-Rows] [-Claude], close N, /commands." }
-        if ($opts.Restore) { Write-Log "Session restore: tras reiniciar, Windows Terminal reabre los paneles en su carpeta y retoma Claude." }
-        if ($opts.Lab) { Write-Log "LAB: abre $(Join-Path $opts.LabRoot 'LAB')\README.md para empezar." }
+        if (-not $opts.AppsOnly) {
+            Write-Log "Reinicia Windows Terminal para cargar fuente + tema."
+            if ($opts.Elevate) { Write-Log "Aviso: pestanas PS7 elevadas -> UAC por pestana." }
+            Write-Log "Glifos como cajas? WT Settings -> PowerShell -> Appearance -> Font -> Nerd Font."
+            Write-Log "Helpers: html, open, serve, sudo, touch, profile, SysInfo, Update-Modules."
+            if ($opts.MultiPane) { Write-Log "Multi-pane: m2 / m3 / m4 [-Rows] [-Claude], close N, /commands." }
+            if ($opts.Restore) { Write-Log "Session restore: tras reiniciar, Windows Terminal reabre los paneles en su carpeta y retoma Claude." }
+            if ($opts.Lab) { Write-Log "LAB: abre $(Join-Path $opts.LabRoot 'LAB')\README.md para empezar." }
+        }
         if ($opts.EcoPaste -and -not $DRY -and -not ($script:failures -like 'ecopaste-config*')) {
             Write-Log "EcoPaste: Win+V clipboard configured."
+        }
+        if ($opts.SnowShot -and -not $DRY -and -not ($script:failures -like 'snowshot-config*')) {
+            Write-Log 'Snow Shot: Win+Shift+S and Print capture, Ctrl+Print OCR.'
         }
         if ($opts.LogFile) { Write-Log "Log completo: $($opts.LogFile)" }
 
@@ -2532,7 +2598,7 @@ if (-not `$global:__VortermStarted) {
                 } else {
                     $sync.StatusText.Text = $(if ($opts.DryRun) { 'Dry run OK' } else { 'Finished' }); $hex = '#39ff14'
                     $title = $(if ($opts.DryRun) { 'DRY RUN COMPLETE' } else { 'OPERATION COMPLETE' })
-                    $body  = $(if ($opts.DryRun) { 'Nothing was changed.' } else { 'All systems online. Restart Windows Terminal to load the font and theme.' })
+                    $body  = $(if ($opts.DryRun) { 'Nothing was changed.' } elseif ($opts.AppsOnly) { 'Selected applications are ready.' } else { 'All systems online. Restart Windows Terminal to load the font and theme.' })
                     if ($opts.Lab -and -not $opts.DryRun) { $body += "`nLab: $(Join-Path $opts.LabRoot 'LAB')" }
                 }
                 $brush = [System.Windows.Media.BrushConverter]::new().ConvertFrom($hex)
@@ -2636,7 +2702,8 @@ $ResetLogic = {
     try {
 
         Write-Log "============================================================"
-        Write-Log "  Vorterm deep reset  $($started.ToString('yyyy-MM-dd HH:mm:ss'))"
+        $resetMode = if ($opts.AppsOnly) { 'app reset' } else { 'deep reset' }
+        Write-Log "  Vorterm $resetMode  $($started.ToString('yyyy-MM-dd HH:mm:ss'))"
         if ($DRY) {
         Write-Log "  MODO DRY RUN - simulacion, no se modifica NADA"
         }
@@ -2777,10 +2844,7 @@ $ResetLogic = {
         if ($opts.CleanModules) {
             Set-Status 'Modules' 45
 
-            # Solo los modulos que instala Vorterm, y solo las copias de USUARIO que
-            # Save-Module dejo en la carpeta de modulos de PowerShell 7 (local u OneDrive).
-            # La PSReadLine que trae Windows / PowerShell 7 y cualquier otro modulo
-            # (Az, Graph, EXO, z, PSFzf...) no se tocan.
+            # Remove versions marked when Vorterm actually saved them.
             $docsList = @((Join-Path $env:USERPROFILE 'Documents'))
             try { $rd = [Environment]::GetFolderPath('MyDocuments'); if ($rd) { $docsList += $rd } } catch {}
             $modRoots = $docsList | Sort-Object -Unique | ForEach-Object { Join-Path $_ 'PowerShell\Modules' } |
@@ -2788,32 +2852,37 @@ $ResetLogic = {
             foreach ($name in 'Terminal-Icons', 'posh-git', 'PSReadLine') {
                 foreach ($mr in $modRoots) {
                     $modDir = Join-Path $mr $name
-                    if (-not (Test-Path -LiteralPath $modDir)) { continue }
-                    if ($DRY) { Write-Log "  [DRY] borraria modulo de usuario: $modDir"; continue }
-                    try {
-                        Remove-Item -LiteralPath $modDir -Recurse -Force -ErrorAction Stop
-                        Write-Log "  [OK] removed $name ($modDir)"
-                    } catch {
-                        Write-Log "  [!!] $name at $modDir : $($_.Exception.Message) (cierra las consolas pwsh abiertas)"
-                        $failures += "module-$name"
+                    $versions = Get-ChildItem -LiteralPath $modDir -Directory -ErrorAction SilentlyContinue |
+                        Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName '.vorterm-installed') }
+                    foreach ($version in $versions) {
+                        $path = $version.FullName
+                        if ($DRY) { Write-Log "  [DRY] borraria modulo de Vorterm: $path"; continue }
+                        try {
+                            Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop
+                            Write-Log "  [OK] removed $name ($path)"
+                        } catch {
+                            Write-Log "  [!!] $path : $($_.Exception.Message)"
+                            $failures += "module-$name"
+                        }
                     }
                 }
             }
 
-            # oh-my-posh winget package
-            if (Get-Command winget -ErrorAction SilentlyContinue) {
-                try {
-                    $omp = winget list --id JanDeDobbeleer.OhMyPosh -e --accept-source-agreements 2>$null | Out-String
-                    if ($omp -match 'JanDeDobbeleer\.OhMyPosh') {
-                        if ($DRY) {
-                            Write-Log "  [DRY] desinstalaria oh-my-posh (winget)"
-                        } else {
-                            Write-Log "  [..] uninstalling oh-my-posh (winget package)..."
-                            winget uninstall --id JanDeDobbeleer.OhMyPosh -e --silent --disable-interactivity 2>&1 | Out-Null
-                            Write-Log "  [OK] oh-my-posh winget package removed"
-                        }
+            $owned = Join-Path $env:LOCALAPPDATA 'Vorterm\oh-my-posh-installed'
+            if (Test-Path -LiteralPath $owned) {
+                if ($DRY) {
+                    Write-Log "  [DRY] desinstalaria oh-my-posh (winget)"
+                } else {
+                    try {
+                        winget uninstall --id JanDeDobbeleer.OhMyPosh -e --silent --disable-interactivity 2>&1 | Out-Null
+                        if ($LASTEXITCODE -ne 0) { throw "winget exit $LASTEXITCODE" }
+                        Remove-Item -LiteralPath $owned -ErrorAction Stop
+                        Write-Log "  [OK] oh-my-posh winget package removed"
+                    } catch {
+                        Write-Log "  [!!] oh-my-posh reset: $($_.Exception.Message)"
+                        $failures += 'oh-my-posh'
                     }
-                } catch { Write-Log "  [..] winget oh-my-posh check skipped" }
+                }
             }
         }
 
@@ -2830,7 +2899,6 @@ $ResetLogic = {
                 Write-Log "  [..] no Windows Terminal settings.json found"
             } else {
                 $signature = 'pwsh.exe -NoLogo -NoProfileLoadTime'
-                $ps7Guid   = '{574e775e-4f2a-5b96-ac1e-a2962a402336}'
 
                 $mosaicGuid = '{7628d9b6-6917-4040-b9a2-986f96f1361d}'
                 $vtDir      = Join-Path $env:LOCALAPPDATA 'Vorterm'
@@ -2849,13 +2917,16 @@ $ResetLogic = {
                             continue
                         }
 
-                        # No backup: strip Vorterm markers in-place
+                        # No backup: require a Vorterm-specific marker before editing.
+                        $raw = [IO.File]::ReadAllText($wt)
+                        if ($raw -notmatch 'NoProfileLoadTime|7628d9b6-6917-4040-b9a2-986f96f1361d|User\.Vorterm|Vorterm[/\\]') {
+                            continue
+                        }
                         if ($DRY) { Write-Log "  [DRY] limpiaria claves Vorterm en $wt"; continue }
                         Write-Log "  [..] no backup for $wt, stripping Vorterm keys..."
                         $bk = "$wt.before-reset-$stamp"
                         Copy-Item $wt $bk -Force
 
-                        $raw   = Get-Content $wt -Raw -Encoding UTF8
                         $clean = Remove-JsonComments $raw
                         $json  = $clean | ConvertFrom-Json
 
@@ -2863,15 +2934,12 @@ $ResetLogic = {
 
                         if ($json.profiles -and $json.profiles.list) {
                             foreach ($prof in $json.profiles.list) {
-                                $isPwsh = ($prof.guid -eq $ps7Guid) -or
-                                          ($prof.commandline -eq $signature) -or
-                                          ($prof.commandline -match 'NoProfileLoadTime')
-                                if (-not $isPwsh) { continue }
-
-                                foreach ($k in 'commandline','font','elevate','startingDirectory') {
-                                    if ($prof.PSObject.Properties.Name -contains $k) {
-                                        $prof.PSObject.Properties.Remove($k)
-                                        $changed = $true
+                                if ($prof.commandline -eq $signature -or $prof.commandline -match 'NoProfileLoadTime') {
+                                    foreach ($k in 'commandline','font','elevate','startingDirectory') {
+                                        if ($prof.PSObject.Properties.Name -contains $k) {
+                                            $prof.PSObject.Properties.Remove($k)
+                                            $changed = $true
+                                        }
                                     }
                                 }
                                 foreach ($k in 'backgroundImage','icon') {
@@ -2881,7 +2949,6 @@ $ResetLogic = {
                                         $changed = $true
                                     }
                                 }
-                                Write-Log "  [OK] stripped keys from profile: $($prof.name)"
                             }
                             $kept = @($json.profiles.list | Where-Object { $_.guid -ne $mosaicGuid })
                             if ($kept.Count -ne @($json.profiles.list).Count) {
@@ -2979,7 +3046,22 @@ $ResetLogic = {
             }
         }
 
-        # ---- 6. EcoPaste ---------------------------------
+        # ---- 6. Snow Shot --------------------------------
+        if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Vorterm\snowshot-state.json')) {
+            Set-Status 'Snow Shot' 94
+            try {
+                if (-not $opts.SnowShotScript -or -not (Test-Path -LiteralPath $opts.SnowShotScript)) {
+                    throw 'snowshot\Set-VortermSnowShot.ps1 is missing'
+                }
+                $snow = & $opts.SnowShotScript -Remove -DryRun:$DRY -PassThru -Log { param($m) Write-Log $m }
+                if (-not $snow.Ok) { $failures += @($snow.Failures | ForEach-Object { "snowshot-config:$_" }) }
+            } catch {
+                Write-Log "  [!!] Snow Shot reset: $($_.Exception.Message)"
+                $failures += 'snowshot-config'
+            }
+        }
+
+        # ---- 7. EcoPaste ---------------------------------
         if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Vorterm\ecopaste-state.json')) {
             Set-Status 'EcoPaste' 95
             try {
@@ -3002,6 +3084,8 @@ $ResetLogic = {
             Write-Log "  DRY RUN de reset completado. Nada se ha modificado."
         } elseif ($failures.Count) {
             Write-Log "  Reset finished with warnings: $($failures -join ', ')"
+        } elseif ($opts.AppsOnly) {
+            Write-Log "  App reset complete. Sign out and back in to reload Windows shortcuts."
         } else {
             Write-Log "  Deep reset complete. Terminal back to clean state."
         }
@@ -3087,6 +3171,8 @@ if ($PSScriptRoot) { $script:ClaudeCfgScript = Join-Path $PSScriptRoot 'claude\S
 
 $script:EcoPasteScript = $null
 if ($PSScriptRoot) { $script:EcoPasteScript = Join-Path $PSScriptRoot 'ecopaste\Set-VortermEcoPaste.ps1' }
+$script:SnowShotScript = $null
+if ($PSScriptRoot) { $script:SnowShotScript = Join-Path $PSScriptRoot 'snowshot\Set-VortermSnowShot.ps1' }
 
 if ($NoGui) {
     $sync = @{
@@ -3096,11 +3182,13 @@ if ($NoGui) {
     }
     if ($Reset) {
         $opts = @{
-            CleanProfile = $true
+            AppsOnly     = [bool]$AppsOnly
+            CleanProfile = -not $AppsOnly
             CleanHistory = $false
-            CleanModules = $true
-            CleanWT      = $true
+            CleanModules = -not $AppsOnly
+            CleanWT      = -not $AppsOnly
             EcoPasteScript = $script:EcoPasteScript
+            SnowShotScript = $script:SnowShotScript
             DryRun       = [bool]$DryRun
         }
         & $ResetLogic
@@ -3108,10 +3196,11 @@ if ($NoGui) {
         exit 0
     }
     $opts = @{
+        AppsOnly     = [bool]$AppsOnly
         Version      = $script:VortermVersion
         WorkDir      = $(if ($WorkDir) { $WorkDir } else { Get-DefaultDocs })
         Pwsh         = $true
-        Git          = $true
+        Git          = -not $AppsOnly -or [bool]$Git
         WT           = $true
         Font         = $true
         OMP          = $true
@@ -3125,17 +3214,19 @@ if ($NoGui) {
         RestoreSrc   = $script:RestoreSrc
         Elevate      = $false
         VSCode       = [bool]$VSCode
-        Neovim       = $false
-        SevenZip     = $false
-        GitHubDesktop = $false
+        Neovim       = [bool]$Neovim
+        SevenZip     = [bool]$SevenZip
+        GitHubDesktop = [bool]$GitHubDesktop
         WSL          = $false
         ClaudeCode   = [bool]$ClaudeCode -or [bool]$ClaudeConfig
         ClaudeConfig = [bool]$ClaudeConfig
         ClaudeCfgScript = $script:ClaudeCfgScript
         Codex        = [bool]$Codex
         EcoPaste     = [bool]$EcoPaste
+        SnowShot     = [bool]$SnowShot
         EcoPasteScript = $script:EcoPasteScript
-        Antigravity  = $false
+        SnowShotScript = $script:SnowShotScript
+        Antigravity  = [bool]$Antigravity
         Node         = [bool]$Node -or [bool]$ClaudeConfig
         Lab          = [bool]$LabRoot
         LabRoot      = $LabRoot
@@ -3163,7 +3254,7 @@ if ($NoGui) {
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Vorterm 7.6"
+        Title="Vorterm 7.7"
         Height="940" Width="1700"
         MinHeight="560" MinWidth="980"
         WindowStartupLocation="CenterScreen"
@@ -3546,6 +3637,32 @@ if ($NoGui) {
       <Setter Property="BorderBrush" Value="{StaticResource Gold}"/>
       <Setter Property="BorderThickness" Value="0,0,1,1"/>
     </Style>
+    <Style x:Key="SetupMode" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+      <Setter Property="FontFamily" Value="JetBrains Mono, Cascadia Mono, Consolas"/>
+      <Setter Property="Padding" Value="14,6"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="ModeFrame" Background="#08090b" BorderBrush="#393630" BorderThickness="1" Padding="{TemplateBinding Padding}">
+              <ContentPresenter/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="ModeFrame" Property="BorderBrush" Value="{StaticResource Gold}"/>
+                <Setter Property="Foreground" Value="{StaticResource Gold}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="ModeFrame" Property="Background" Value="#292619"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="ModeFrame" Property="Background" Value="#292619"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <!-- Custom dark/yellow ScrollBar -->
     <Style x:Key="VtScrollThumb" TargetType="{x:Type Thumb}">
       <Setter Property="OverridesDefaultStyle" Value="True"/>
@@ -3665,10 +3782,16 @@ if ($NoGui) {
             <DropShadowEffect Color="#fcee0a" BlurRadius="22" ShadowDepth="0" Opacity="0.7"/>
           </TextBlock.Effect>
         </TextBlock>
-        <TextBlock Text="VII.6"
+        <TextBlock Text="VII.7"
                    FontFamily="JetBrains Mono, Cascadia Mono, Consolas"
                    FontSize="12" Foreground="{StaticResource Muted}"
                    HorizontalAlignment="Center" Margin="0,4,0,0"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,0">
+          <RadioButton x:Name="ModeFull" GroupName="SetupMode" IsChecked="True"
+                       Content="Full setup" Style="{StaticResource SetupMode}"/>
+          <RadioButton x:Name="ModeApps" GroupName="SetupMode" Margin="6,0,0,0"
+                       Content="Apps only" Style="{StaticResource SetupMode}"/>
+        </StackPanel>
       </StackPanel>
 
       <!-- PATH -->
@@ -3697,12 +3820,12 @@ if ($NoGui) {
           <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
-        <Grid Grid.Column="0" Margin="0,0,18,0">
+        <Grid x:Name="SetupColumn" Grid.Column="0" Margin="0,0,18,0">
           <StackPanel x:Name="SetupPanel">
             <TextBlock Text="II / SETUP" Style="{StaticResource RomanLabel}"/>
             <Border Style="{StaticResource SectionRule}"/>
             <TextBlock Text="APPS" Style="{StaticResource GroupLabel}"/>
-            <UniformGrid Columns="2">
+            <UniformGrid x:Name="AppChoices" Columns="2">
               <CheckBox x:Name="cb_vscode"  Content="vs code"        IsChecked="False" ToolTip="Visual Studio Code (winget Microsoft.VisualStudioCode)"/>
               <CheckBox x:Name="cb_node"    Content="node.js lts"    IsChecked="False"
                         ToolTip="Runtime para servidores MCP via npx (lo usa Claude Code Setup Guide). winget OpenJS.NodeJS.LTS"/>
@@ -3713,46 +3836,51 @@ if ($NoGui) {
                         ToolTip="Instala WSL2 + Ubuntu. Puede requerir reinicio."/>
               <CheckBox x:Name="cb_ecopaste" Content="ecopaste"      IsChecked="False"
                         ToolTip="Gestor de portapapeles (winget EcoPaste.EcoPaste) en Win+V: 200 elementos sin caducidad, pegar con un clic.&#10;Arranca con una tarea programada al iniciar sesion y cada 5 min si se cierra. Reinicia el Explorador."/>
-            </UniformGrid>
-            <TextBlock Text="AI AGENTS" Style="{StaticResource GroupLabel}"/>
-            <UniformGrid Columns="2">
-              <CheckBox x:Name="cb_claude"  Content="claude code"    IsChecked="False"
-                        ToolTip="CLI agente de Anthropic (winget Anthropic.ClaudeCode)"/>
-              <CheckBox x:Name="cb_claudecfg" Content="claude code config" IsChecked="False"
-                        ToolTip="permissions.defaultMode=bypassPermissions + skipDangerousModePermissionPrompt (always, ~/.claude and ~/.claude2) + deny rules for secrets | ClaudeCode_SETUP essentials: 10 plugins, codebase-memory-mcp, context7, agent-browser, gitleaks | second profile (claude2) | status line | claude-lab folder. WARNING: Claude runs commands without asking. Ticks claude code and node.js lts."/>
-              <CheckBox x:Name="cb_codex"   Content="codex cli"      IsChecked="False"
-                        ToolTip="CLI agente de OpenAI (winget OpenAI.Codex).&#10;Recibe los plugins, MCP y skills de Claude Code si hay perfil de Claude (codex login a mano)"/>
+              <CheckBox x:Name="cb_snowshot" Content="snow shot" IsChecked="False"
+                        ToolTip="Win+Shift+S o Impr Pant para capturar, Ctrl+Impr Pant para OCR. Reinicia el Explorador y desactiva Win+S."/>
+              <CheckBox x:Name="cb_git" Content="git" IsChecked="False" Visibility="Collapsed"/>
               <CheckBox x:Name="cb_antigrav" Content="antigravity"   IsChecked="False"
                         ToolTip="IDE agente de Google (winget Google.Antigravity)"/>
             </UniformGrid>
-            <TextBlock Text="TERMINAL &amp; WORKSPACE" Style="{StaticResource GroupLabel}"/>
-            <UniformGrid Columns="2">
-              <CheckBox x:Name="cb_multipane" Content="multi-pane"   IsChecked="True"
-                        ToolTip="m2 / m3 / m4 (2, 3 o 4 paneles), close N y /commands. Perfil oculto Vorterm Mosaic (negro, sin imagen).&#10;Atajos Ctrl+Shift+3 / B / Z solo si estan libres."/>
-              <CheckBox x:Name="cb_restore" Content="session restore" IsChecked="True"
-                        ToolTip="Tras reiniciar o un cierre forzado, Windows Terminal reabre cada panel en su carpeta y retoma la sesion de Claude Code que tenia.&#10;WT abre como pestana en la ventana que ya hay. Hooks en ~\.claude y ~\.claude2 si existen."/>
-              <CheckBox x:Name="cb_lab"    Content="lab"            IsChecked="False"
-                        ToolTip="Estructura de trabajo LAB (Azure, M365, Intune, seguridad...) con CLAUDE.md, plantillas y documentacion. Solo ficheros locales."/>
-            </UniformGrid>
-            <StackPanel x:Name="LabPanel" Visibility="Collapsed" Margin="26,2,0,6">
-              <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,0,8"
-                         Text="Crea LAB dentro de la carpeta elegida: areas Azure, M365, Outlook, Intune, seguridad, CloudOps, PowerShell, DevOps, docs, plantillas y CLAUDE.md (menos de 1 MB). Solo ficheros locales: sin admin, sin iniciar sesion, sin conectar a Azure ni M365. Nunca sobrescribe tus ficheros."/>
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBox x:Name="LabPathBox" Grid.Column="0" ToolTip="Carpeta donde se creara LAB"/>
-                <Button x:Name="LabBrowseBtn" Grid.Column="1" Content="BROWSE"
-                        Style="{StaticResource GhostButton}" Margin="10,0,0,0" Padding="14,5" FontSize="12"/>
-              </Grid>
-              <TextBlock x:Name="LabTarget" FontSize="12" Foreground="{StaticResource Muted}"
-                         Margin="0,6,0,0" TextWrapping="Wrap"/>
+            <StackPanel x:Name="TerminalChoices">
+              <TextBlock Text="AI AGENTS" Style="{StaticResource GroupLabel}"/>
+              <UniformGrid Columns="2">
+                <CheckBox x:Name="cb_claude"  Content="claude code"    IsChecked="False"
+                          ToolTip="CLI agente de Anthropic (winget Anthropic.ClaudeCode)"/>
+                <CheckBox x:Name="cb_claudecfg" Content="claude code config" IsChecked="False"
+                          ToolTip="permissions.defaultMode=bypassPermissions + skipDangerousModePermissionPrompt (always, ~/.claude and ~/.claude2) + deny rules for secrets | ClaudeCode_SETUP essentials: 10 plugins, codebase-memory-mcp, context7, agent-browser, gitleaks | second profile (claude2) | status line | claude-lab folder. WARNING: Claude runs commands without asking. Ticks claude code and node.js lts."/>
+                <CheckBox x:Name="cb_codex"   Content="codex cli"      IsChecked="False"
+                          ToolTip="CLI agente de OpenAI (winget OpenAI.Codex).&#10;Recibe los plugins, MCP y skills de Claude Code si hay perfil de Claude (codex login a mano)"/>
+              </UniformGrid>
+              <TextBlock Text="TERMINAL &amp; WORKSPACE" Style="{StaticResource GroupLabel}"/>
+              <UniformGrid Columns="2">
+                <CheckBox x:Name="cb_multipane" Content="multi-pane"   IsChecked="True"
+                          ToolTip="m2 / m3 / m4 (2, 3 o 4 paneles), close N y /commands. Perfil oculto Vorterm Mosaic (negro, sin imagen).&#10;Atajos Ctrl+Shift+3 / B / Z solo si estan libres."/>
+                <CheckBox x:Name="cb_restore" Content="session restore" IsChecked="True"
+                          ToolTip="Tras reiniciar o un cierre forzado, Windows Terminal reabre cada panel en su carpeta y retoma la sesion de Claude Code que tenia.&#10;WT abre como pestana en la ventana que ya hay. Hooks en ~\.claude y ~\.claude2 si existen."/>
+                <CheckBox x:Name="cb_lab"    Content="lab"            IsChecked="False"
+                          ToolTip="Estructura de trabajo LAB (Azure, M365, Intune, seguridad...) con CLAUDE.md, plantillas y documentacion. Solo ficheros locales."/>
+              </UniformGrid>
+              <StackPanel x:Name="LabPanel" Visibility="Collapsed" Margin="26,2,0,6">
+                <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,0,8"
+                           Text="Crea LAB dentro de la carpeta elegida: areas Azure, M365, Outlook, Intune, seguridad, CloudOps, PowerShell, DevOps, docs, plantillas y CLAUDE.md (menos de 1 MB). Solo ficheros locales: sin admin, sin iniciar sesion, sin conectar a Azure ni M365. Nunca sobrescribe tus ficheros."/>
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBox x:Name="LabPathBox" Grid.Column="0" ToolTip="Carpeta donde se creara LAB"/>
+                  <Button x:Name="LabBrowseBtn" Grid.Column="1" Content="BROWSE"
+                          Style="{StaticResource GhostButton}" Margin="10,0,0,0" Padding="14,5" FontSize="12"/>
+                </Grid>
+                <TextBlock x:Name="LabTarget" FontSize="12" Foreground="{StaticResource Muted}"
+                           Margin="0,6,0,0" TextWrapping="Wrap"/>
+              </StackPanel>
             </StackPanel>
           </StackPanel>
         </Grid>
 
-        <Grid Grid.Column="1" Margin="0,0,18,0">
+        <Grid x:Name="ResetColumn" Grid.Column="1" Margin="0,0,18,0">
           <StackPanel>
             <TextBlock Text="III / RESET" Style="{StaticResource RomanLabel}"
                        Foreground="{StaticResource Danger}"/>
@@ -3762,13 +3890,13 @@ if ($NoGui) {
             <CheckBox Style="{StaticResource DangerCheck}" x:Name="cb_clean_history" Content="psreadline history"  IsChecked="False"
                       ToolTip="Borra los ficheros *_history.txt de PSReadLine (sin copia)"/>
             <CheckBox Style="{StaticResource DangerCheck}" x:Name="cb_clean_modules" Content="terminal modules"    IsChecked="True"
-                      ToolTip="Quita las copias de usuario de Terminal-Icons, posh-git y PSReadLine + oh-my-posh.&#10;Ningun otro modulo se toca"/>
+                      ToolTip="Quita las versiones marcadas por Vorterm de Terminal-Icons, posh-git y PSReadLine + oh-my-posh.&#10;Ningun otro modulo se toca"/>
             <CheckBox Style="{StaticResource DangerCheck}" x:Name="cb_clean_wt"      Content="windows terminal"    IsChecked="True"
                       ToolTip="Restaura settings.json al estado anterior a Vorterm (copia previa guardada).&#10;Quita el perfil Mosaic y los atajos Vorterm"/>
           </StackPanel>
         </Grid>
 
-        <Grid Grid.Column="2">
+        <Grid x:Name="PathsColumn" Grid.Column="2">
           <StackPanel x:Name="PathsPanel">
             <TextBlock Text="IV / PATHS" Style="{StaticResource RomanLabel}"/>
             <Border Style="{StaticResource SectionRule}"/>
@@ -3908,7 +4036,8 @@ $window.Top  = $wa.Top  + [Math]::Max(0, ($wa.Height - $window.Height) / 2)
 
 $controls = @{}
 foreach ($n in 'PathBox','BrowseBtn','LogBox','Progress','StatusText','ExitBtn','ResetBtn','InstallBtn','PauseBtn',
-               'PathsPanel','RootScroll','RootGrid',
+               'PathsPanel','RootScroll','RootGrid','ModeFull','ModeApps','SetupColumn','AppChoices',
+               'TerminalChoices','ResetColumn','PathsColumn','cb_git','cb_snowshot',
                'cb_vscode','cb_neovim','cb_7zip','cb_github','cb_wsl',
                'cb_claude','cb_claudecfg','cb_codex','cb_ecopaste','cb_antigrav','cb_node','cb_multipane','cb_restore','cb_lab',
                'SetupPanel','LabPanel','LabPathBox','LabBrowseBtn','LabTarget',
@@ -4170,7 +4299,7 @@ $controls.ExitBtn.Add_Click({ $window.Close() })
 function Set-OptionsVisible {
     param([bool]$Visible)
     $v = if ($Visible) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
-    $controls.StartupRow.Visibility = $v
+    $controls.StartupRow.Visibility = if ($controls.ModeApps.IsChecked) { [System.Windows.Visibility]::Collapsed } else { $v }
     $controls.ConfigRow.Visibility  = $v
     $controls.OptionsBtn.Content    = $(if ($Visible) { 'CONSOLE' } else { 'OPTIONS' })
     $window.UpdateLayout()
@@ -4179,6 +4308,22 @@ function Set-OptionsVisible {
 $controls.OptionsBtn.Add_Click({
     Set-OptionsVisible ($controls.ConfigRow.Visibility -ne [System.Windows.Visibility]::Visible)
 })
+
+function Update-SetupMode {
+    $appsMode = [bool]$controls.ModeApps.IsChecked
+    $terminalVisibility = if ($appsMode) { 'Collapsed' } else { 'Visible' }
+    foreach ($name in 'TerminalChoices','ResetColumn','PathsColumn','cb_node','cb_wsl') {
+        $controls[$name].Visibility = $terminalVisibility
+    }
+    $controls.cb_git.Visibility = if ($appsMode) { 'Visible' } else { 'Collapsed' }
+    [System.Windows.Controls.Grid]::SetColumnSpan($controls.SetupColumn, $(if ($appsMode) { 3 } else { 1 }))
+    $controls.AppChoices.Columns = if ($appsMode) { 3 } else { 2 }
+    Set-OptionsVisible ($controls.ConfigRow.Visibility -eq [System.Windows.Visibility]::Visible)
+}
+$controls.ModeApps.Add_Checked({ Update-SetupMode })
+$controls.ModeFull.Add_Checked({ Update-SetupMode })
+if ($AppsOnly) { $controls.ModeApps.IsChecked = $true }
+
 
 # ------ Finish dialog (negro / rojo, estilo terminal) ----------
 # Se pasa como texto al runspace; el boton cierra via IsCancel (sin codigo).
@@ -4283,11 +4428,13 @@ $controls.PauseBtn.Add_Click({
 
 # ------ Install action --------------------------------------
 $controls.InstallBtn.Add_Click({
+    $appsMode = [bool]$controls.ModeApps.IsChecked
     $opts = @{
+        AppsOnly     = $appsMode
         Version      = $script:VortermVersion
         WorkDir      = $controls.PathBox.Text.Trim()
         Pwsh         = $true
-        Git          = $true
+        Git          = -not $appsMode -or $controls.cb_git.IsChecked
         WT           = $true
         Font         = $true
         OMP          = $true
@@ -4307,13 +4454,15 @@ $controls.InstallBtn.Add_Click({
         ClaudeCfgScript = $script:ClaudeCfgScript
         Codex        = $controls.cb_codex.IsChecked
         EcoPaste     = $controls.cb_ecopaste.IsChecked
+        SnowShot     = $controls.cb_snowshot.IsChecked
         EcoPasteScript = $script:EcoPasteScript
+        SnowShotScript = $script:SnowShotScript
         Antigravity  = $controls.cb_antigrav.IsChecked
         Node         = $controls.cb_node.IsChecked
         MultiPane    = $controls.cb_multipane.IsChecked
         Restore      = [bool]$controls.cb_restore.IsChecked
         RestoreSrc   = $script:RestoreSrc
-        Lab          = [bool]$controls.cb_lab.IsChecked
+        Lab          = -not $appsMode -and $controls.cb_lab.IsChecked
         LabRoot      = $controls.LabPathBox.Text.Trim().Trim('"')
         LabAdopt     = $false
         LabScript    = $script:LabScriptPath
@@ -4383,34 +4532,42 @@ $controls.InstallBtn.Add_Click({
 
 # ------ Reset action ----------------------------------------
 $controls.ResetBtn.Add_Click({
-    $msg = @"
+    $appsMode = [bool]$controls.ModeApps.IsChecked
+    $msg = if ($appsMode) {
+        'Restore the Windows shortcut settings and remove Vorterm tasks for EcoPaste and Snow Shot. Both apps, settings and history are kept. Continue?'
+    } else {
+@"
 Deep terminal reset. Se hara lo siguiente (segun checkbox):
 
  - PowerShell profiles: quita SOLO el bloque Vorterm (tu contenido se conserva). Perfiles antiguos 7.0/7.1: se restaura el perfil que habia antes. Siempre deja copia .before-reset-*. Limpia la cache de init de oh-my-posh.
  - PSReadLine history (si lo marcas): borra %APPDATA%\Microsoft\Windows\PowerShell\PSReadLine\*_history.txt
- - Terminal modules: quita las copias de usuario de Terminal-Icons, posh-git y PSReadLine que instala Vorterm, y el paquete winget de oh-my-posh.
+ - Terminal modules: quita las versiones que Vorterm marco al instalar Terminal-Icons, posh-git, PSReadLine y oh-my-posh.
  - Windows Terminal settings.json: vuelve al estado anterior a Vorterm (guardando el actual en .before-reset-*). Sin esa copia, quita solo lo de Vorterm: perfil Mosaic, atajos Vorterm, fondo/icono y claves del perfil PS7.
 
- - EcoPaste (si Vorterm lo configuro): quita su tarea y restaura el registro de Win+V. Conserva la app, ajustes e historial.
+ - EcoPaste y Snow Shot: quita las tareas de Vorterm y restaura los atajos de Windows. Conserva las apps, ajustes e historial.
 
 NUNCA se tocan: otros modulos (Az, Graph, EXO, Teams, PnP, Pester...), tu carpeta LAB, ni las apps PowerShell 7, Git, Windows Terminal y Nerd Font.
 
 Continuar?
 "@
+    }
+    $resetTitle = if ($appsMode) { "Vorterm - Reset app shortcuts" } else { "Vorterm - Deep reset terminal" }
     $confirm = [System.Windows.MessageBox]::Show(
         $msg,
-        'Vorterm  -  Deep reset terminal',
+        $resetTitle,
         [System.Windows.MessageBoxButton]::YesNo,
         [System.Windows.MessageBoxImage]::Warning
     )
     if ($confirm -ne [System.Windows.MessageBoxResult]::Yes) { return }
 
     $resetOpts = @{
-        CleanProfile = $controls.cb_clean_profile.IsChecked
-        CleanHistory = $controls.cb_clean_history.IsChecked
-        CleanModules = $controls.cb_clean_modules.IsChecked
-        CleanWT      = $controls.cb_clean_wt.IsChecked
+        AppsOnly     = $appsMode
+        CleanProfile = -not $appsMode -and $controls.cb_clean_profile.IsChecked
+        CleanHistory = -not $appsMode -and $controls.cb_clean_history.IsChecked
+        CleanModules = -not $appsMode -and $controls.cb_clean_modules.IsChecked
+        CleanWT      = -not $appsMode -and $controls.cb_clean_wt.IsChecked
         EcoPasteScript = $script:EcoPasteScript
+        SnowShotScript = $script:SnowShotScript
         DryRun       = $false
     }
 

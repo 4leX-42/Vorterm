@@ -37,45 +37,17 @@ param(
 $ErrorActionPreference = 'Stop'
 $script:fail = @()
 $script:stage = 'state'
+$script:explorerRestartAttempted = $false
 function L([string]$Message) { if ($Log) { & $Log $Message | Out-Null } else { Write-Host $Message } }
 
 $statePath = Join-Path $env:LOCALAPPDATA 'Vorterm\ecopaste-state.json'
 $settingsPath = Join-Path $env:LOCALAPPDATA 'com.ayangweb.eco-paste\prod\config\settings.json'
 $template = Join-Path $PSScriptRoot 'settings.json'
-$advanced = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+. (Join-Path $PSScriptRoot '..\components\WindowsHotkeys.ps1')
 $clipboard = 'HKCU:\Software\Microsoft\Clipboard'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $approved = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 $taskArgs = @{ TaskName = 'EcoPaste'; TaskPath = '\' }
-$sessionId = (Get-Process -Id $PID).SessionId
-
-function Get-RegistryValue($Path, $Name) {
-    if (Test-Path -LiteralPath $Path) {
-        $key = Get-Item -LiteralPath $Path
-        try {
-            if ($key.GetValueNames() -contains $Name) {
-                return [pscustomobject]@{
-                    Kind = [string]$key.GetValueKind($Name)
-                    Value = $key.GetValue($Name, $null, 'DoNotExpandEnvironmentNames')
-                }
-            }
-        } finally { $key.Close() }
-    }
-    return $null
-}
-
-function Set-RegistryValue($Path, $Name, $Entry) {
-    # Windows PowerShell 5.1 wrote a no-output value as {} in older state files.
-    if ($null -eq $Entry -or ($Entry -is [pscustomobject] -and @($Entry.PSObject.Properties).Count -eq 0)) {
-        if (Get-RegistryValue $Path $Name) {
-            Remove-ItemProperty -LiteralPath $Path -Name $Name
-        }
-        return
-    }
-    if (-not (Test-Path -LiteralPath $Path)) { New-Item -Path $Path -Force | Out-Null }
-    New-ItemProperty -LiteralPath $Path -Name $Name -PropertyType $Entry.Kind -Value $Entry.Value -Force | Out-Null
-}
-
 function Format-RegistryValue($Entry) {
     if ($null -eq $Entry) { return '(absent)' }
     return "'$($Entry.Value)' ($($Entry.Kind))"
@@ -137,30 +109,10 @@ function Remove-EcoPasteConfig {
     $script:stage = 'unregister'
     if ($task) { Unregister-ScheduledTask @taskArgs -Confirm:$false }
     $script:stage = 'restore'
-    Set-RegistryValue $advanced DisabledHotkeys $state.DisabledHotkeys
+    Restore-VortermDisabledHotkey $state.DisabledHotkeys V snowshot
     Set-RegistryValue $clipboard EnableClipboardHistory $state.EnableClipboardHistory
     Remove-Item -LiteralPath $statePath
     L '  [OK] EcoPaste task removed and Windows clipboard registry values restored'
-}
-
-function Restart-EcoPasteExplorer {
-    $oldExplorer = @(Get-Process -Name explorer -ErrorAction SilentlyContinue |
-        Where-Object SessionId -eq $sessionId)
-    if ($oldExplorer.Count) {
-        Stop-Process -Name explorer -Force
-        for ($i = 0; $i -lt 10; $i++) {
-            Start-Sleep -Seconds 1
-            $shell = Get-Process -Name explorer -ErrorAction SilentlyContinue |
-                Where-Object { $_.SessionId -eq $sessionId -and $_.Id -notin $oldExplorer.Id }
-            if ($shell) { return }
-        }
-    }
-    $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
-    if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        L '  [!!] Explorer did not restart. Sign out and back in to apply the Win+V change.'
-    } else {
-        Start-Process explorer.exe
-    }
 }
 
 function Set-EcoPasteConfig {
@@ -245,10 +197,7 @@ function Set-EcoPasteConfig {
             EnableClipboardHistory = $oldHistory
             BackupPath = $backupPath
         }
-        New-Item -ItemType Directory -Path (Split-Path -Parent $statePath) -Force | Out-Null
-        $pendingState = "$statePath.tmp"
-        [IO.File]::WriteAllText($pendingState, ($state | ConvertTo-Json -Depth 4))
-        [IO.File]::Move($pendingState, $statePath)
+        Save-AppState $statePath $state
     }
 
     $script:stage = 'settings'
@@ -256,10 +205,19 @@ function Set-EcoPasteConfig {
     Copy-Item -LiteralPath $template -Destination $settingsPath -Force
 
     $script:stage = 'registry'
-    Set-RegistryValue $advanced DisabledHotkeys $newHotkeys
+    Set-VortermDisabledHotkey V
     Set-RegistryValue $clipboard EnableClipboardHistory $newHistory
     Set-RegistryValue $run EcoPaste $null
     Set-RegistryValue $approved EcoPaste $null
+
+    if ($RestartExplorer) {
+        $script:explorerRestartAttempted = $true
+        try { Restart-VortermExplorer }
+        catch {
+            L "  [!!] Explorer restart: $($_.Exception.Message). Sign out and back in to apply the Win+V change."
+            $script:fail += 'explorer'
+        }
+    }
 
     $script:stage = 'task'
     $user = [Security.SecurityElement]::Escape($user)
@@ -305,13 +263,6 @@ function Set-EcoPasteConfig {
 "@
     Register-ScheduledTask @taskArgs -Xml $xml -Force | Out-Null
 
-    if ($RestartExplorer) {
-        try { Restart-EcoPasteExplorer }
-        catch {
-            L "  [!!] Explorer restart: $($_.Exception.Message). Sign out and back in to apply the Win+V change."
-            $script:fail += 'explorer'
-        }
-    }
 
     $script:stage = 'start'
     Start-ScheduledTask @taskArgs
@@ -344,8 +295,7 @@ $locked = $false
 try {
     if (-not $DryRun) {
         # Serialize apply and Reset for this Windows user.
-        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        $mutex = New-Object Threading.Mutex($false, "Global\Vorterm-EcoPaste-$sid")
+        $mutex = New-VortermAppMutex
         try { $locked = $mutex.WaitOne(0) }
         catch [Threading.AbandonedMutexException] { $locked = $true }
         if (-not $locked) { throw 'Another EcoPaste configuration or Reset is in progress' }

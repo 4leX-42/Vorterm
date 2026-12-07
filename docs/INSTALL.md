@@ -28,7 +28,10 @@ Manual alternative:
 2. Double-click `INSTALAR.bat`.
 3. Tick the optional components, press **INSTALL** and read the console. Everything is
    also written to `%LOCALAPPDATA%\Vorterm\logs\install-<date>.log`.
-4. Restart Windows Terminal.
+4. Restart Windows Terminal after a full setup.
+
+To install apps without setting up a terminal, select **Apps only** at the top of the
+window. Full setup is the default when you open `INSTALAR.bat`.
 
 ### What the installer changes
 
@@ -43,11 +46,18 @@ Manual alternative:
 | Session restore | `%LOCALAPPDATA%\Vorterm\restore` (two scripts) and three hooks in `~\.claude\settings.json` and `~\.claude2\settings.json` when those files exist. Skipped when you already load your own `term-restore.ps1` | Reset (profiles) |
 | Claude Code config (optional) | `~\.claude\settings.json` and `~\.claude2\settings.json` (`permissions.defaultMode`, `skipDangerousModePermissionPrompt`, `permissions.deny`, `statusLine`; other keys kept, backup `.vorterm-bak-*`), plugins and MCP servers through the Claude Code Setup Guide engine (downloaded to `%LOCALAPPDATA%\Vorterm\claude-setup`), `claude2` launcher in the PowerShell profile, `Documents\claude-lab` | `claude plugin uninstall`, remove the keys; Reset does not touch it |
 | EcoPaste (optional) | Win+V opens EcoPaste at the cursor with 200 items without expiry and single-click paste. Restarts Explorer and creates a logon and five-minute keepalive task | Reset restores the Windows clipboard registry values and removes the task. EcoPaste, its settings and history are kept |
+| [Snow Shot](https://github.com/mg-chao/snow-shot) (optional) | Screen capture with optical character recognition (OCR) in the capture toolbar. Win+Shift+S or Print captures, Ctrl+Print extracts text. Global mouse shortcuts are off. Captures save to the Windows Screenshots folder as `Captura {YYYY-MM-DD HHmmss}`. Starts in the tray at sign-in through a least-privilege logon task (its own Run entry is off) | Reset removes the logon task, restores the Windows shortcut registry values and keeps Snow Shot, its configuration and history |
 | LAB (optional) | `<folder>\LAB` | delete the folder; Reset never touches it |
 
 Backups: the first time Vorterm changes a profile or `settings.json` it saves
 `<file>.vorterm-original`; every later write keeps a rotating `<file>.vorterm-bak-<date>`
 (last 5). Files are only rewritten when something actually changes.
+
+Snow Shot installation temporarily closes Snow Shot and Snipping Tool and restarts Explorer.
+Win+S is also disabled while Vorterm reserves Win+Shift+S. To search, press Win and type.
+Selecting both Snow Shot and EcoPaste restarts Explorer once. After Reset, sign out and back
+in to reload the restored Windows shortcuts. Terminal module cleanup applies to versions
+Vorterm recorded as installed starting in 7.7.
 
 ## Unattended install
 
@@ -63,13 +73,22 @@ powershell -ExecutionPolicy Bypass -STA -File .\setup_terminal.ps1 -NoGui [optio
 | `-ClaudeCode` | Install Claude Code (winget) |
 | `-VSCode` | Install Visual Studio Code |
 | `-EcoPaste` | Install EcoPaste with winget and configure it for Win+V. Restarts Explorer |
+| `-SnowShot` | Install Snow Shot with winget and configure its capture shortcuts. Restarts Explorer |
+| `-AppsOnly` | Install and configure only the selected apps. Skips PowerShell, Windows Terminal, fonts, modules, themes, WSL, Node.js, LAB and agent setup. With `-Reset`, restore only app shortcuts and tasks |
+| `-Git`, `-Neovim`, `-SevenZip`, `-GitHubDesktop`, `-Antigravity` | Select additional winget apps. Full setup includes Git by default |
 | `-NoMultiPane` | Skip m2/m3/m4, the Mosaic profile and its shortcuts |
 | `-NoRestore` | Skip session restore (panes and Claude Code sessions coming back after a reboot) |
 | `-ClaudeConfig` | Claude Code config: `bypassPermissions` by default (always), deny rules, essentials plugins and MCP servers, second profile, status line, `claude-lab` folder. Implies `-ClaudeCode -Node` |
 | `-LabRoot <path>` | Create the LAB in `<path>\LAB` |
 | `-LabAdopt` | Use an existing `LAB` folder that Vorterm did not create (adds missing files only) |
-| `-Reset` | Undo the Vorterm configuration (profiles, modules, Windows Terminal, EcoPaste) |
+| `-Reset` | Undo the Vorterm configuration (profiles, modules, Windows Terminal, EcoPaste and Snow Shot) |
 | `-NoElevate` | Do not relaunch elevated (by default an administrator account gets one UAC prompt) |
+
+For example, install and configure only Snow Shot and EcoPaste:
+
+```powershell
+powershell -ExecutionPolicy Bypass -STA -File .\setup_terminal.ps1 -NoGui -AppsOnly -SnowShot -EcoPaste
+```
 
 Exit code: `0` all green, `1` finished with warnings (see the log).
 

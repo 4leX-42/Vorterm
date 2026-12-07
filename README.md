@@ -26,7 +26,7 @@ Nothing changes until **INSTALL**. Idempotent: re-running leaves what is already
 |---|---|
 | <img src="https://api.iconify.design/lucide/terminal.svg?color=%238b949e" width="18" align="top"> **Core** | PowerShell 7 · Windows Terminal · Git |
 | <img src="https://api.iconify.design/lucide/sparkles.svg?color=%238b949e" width="18" align="top"> **Shell** | oh-my-posh (bundled theme, offline) · JetBrainsMono Nerd Font · PSReadLine · Terminal-Icons · posh-git |
-| <img src="https://api.iconify.design/lucide/layers.svg?color=%238b949e" width="18" align="top"> **Optional** | VS Code · Neovim · 7-Zip · GitHub Desktop · WSL · Node.js LTS · Claude Code · Codex CLI · Antigravity · EcoPaste (`-EcoPaste`, Win+V) |
+| <img src="https://api.iconify.design/lucide/layers.svg?color=%238b949e" width="18" align="top"> **Optional** | VS Code · Neovim · 7-Zip · GitHub Desktop · WSL · Node.js LTS · Claude Code · Codex CLI · Antigravity · EcoPaste (`-EcoPaste`, Win+V) · Snow Shot (`-SnowShot`, screenshots and OCR) |
 | <img src="https://api.iconify.design/lucide/columns-3.svg?color=%238b949e" width="18" align="top"> **Multi-pane** | `m2` `m3` `m4` · `-Rows` · `-Claude` · `close 2` · `/commands` |
 | <img src="https://api.iconify.design/lucide/history.svg?color=%238b949e" width="18" align="top"> **Session restore** | Tabs, panes, folders and Claude Code sessions come back after a reboot or crash |
 | <img src="https://api.iconify.design/lucide/rotate-ccw.svg?color=%238b949e" width="18" align="top"> **Reset** | Removes only what Vorterm added; your profile lines and LAB folder stay |
@@ -39,7 +39,10 @@ Your PowerShell profile is kept: Vorterm only manages the block between `# >>> v
 ```powershell
 powershell -ExecutionPolicy Bypass -STA -File .\setup_terminal.ps1 -NoGui
 powershell -ExecutionPolicy Bypass -STA -File .\setup_terminal.ps1 -NoGui -Node -ClaudeCode -LabRoot "$env:USERPROFILE\Desktop"
+powershell -ExecutionPolicy Bypass -STA -File .\setup_terminal.ps1 -NoGui -AppsOnly -SnowShot -EcoPaste
 ```
+
+Select **Apps only** in the installer window or use `-AppsOnly` to install selected apps without changing the terminal.
 
 Options, updates and recovery: [docs/INSTALL.md](docs/INSTALL.md).
 </details>
@@ -90,7 +93,7 @@ Tick **lab** and pick a folder: Vorterm creates `<folder>\LAB`, a working struct
 <details>
 <summary><img src="https://api.iconify.design/lucide/rotate-ccw.svg?color=%238b949e" width="18" align="top"> <b>Reset</b></summary>
 
-Removes its profile block, module copies, the Mosaic profile and shortcuts, session restore scripts and hooks, and returns Windows Terminal settings to their previous state (a `.before-reset-*` copy is kept). Claude Code config and the LAB folder are kept.
+Removes its profile block, tracked module copies, the Mosaic profile and shortcuts, session restore scripts and hooks, and returns Windows Terminal settings to their previous state (a `.before-reset-*` copy is kept). Reset also restores the Windows shortcuts for EcoPaste and Snow Shot and keeps both apps, settings and history. Claude Code config and the LAB folder are kept.
 </details>
 
 <div align="center">
