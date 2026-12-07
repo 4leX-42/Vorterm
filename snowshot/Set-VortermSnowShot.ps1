@@ -29,6 +29,9 @@ $keyboard = 'HKCU:\Control Panel\Keyboard'
 $printValue = 'PrintScreenKeyForSnippingEnabled'
 $userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $taskPrefix = "Vorterm-SnowShot-Start-$userSid-"
+$taskArgs = @{ TaskName = 'SnowShot'; TaskPath = '\' }
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$approved = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 $filenameFormat = 'Captura {YYYY-MM-DD HHmmss}'
 $script:fail = @()
 $script:stage = 'state'
@@ -53,22 +56,56 @@ function Stop-SnowShot {
         Stop-Process -Force -PassThru | Wait-Process -Timeout 10
 }
 
-function Start-SnowShot {
-    $taskName = $taskPrefix + [guid]::NewGuid().ToString('N')
-    $action = New-ScheduledTaskAction -Execute $exe -Argument '--autostart' -WorkingDirectory (Split-Path -Parent $exe)
-    $principal = New-ScheduledTaskPrincipal -UserId $userSid -LogonType Interactive -RunLevel Limited
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
-    Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings | Out-Null
-    try {
-        Start-ScheduledTask -TaskName $taskName
-        for ($i = 0; $i -lt 30; $i++) {
-            if (Get-SnowShotProcess) { return }
-            Start-Sleep -Seconds 1
-        }
-        throw 'Snow Shot did not start in the interactive session'
-    } finally {
-        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+function Get-SnowShotTask {
+    try { Get-ScheduledTask @taskArgs }
+    catch {
+        if ($_.FullyQualifiedErrorId -ne 'CmdletizationQuery_NotFound,Get-ScheduledTask') { throw }
     }
+}
+
+# The Run key depends on Explorer: if Explorer hangs at sign-in, Run entries never start.
+# The logon task does not. No periodic retry: relaunching a running Snow Shot opens its window.
+function Register-SnowShotTask {
+    $user = [Security.SecurityElement]::Escape($userSid)
+    $command = [Security.SecurityElement]::Escape($exe)
+    $directory = [Security.SecurityElement]::Escape((Split-Path -Parent $exe))
+    $xml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Snow Shot in the tray at logon (Vorterm)</Description></RegistrationInfo>
+  <Triggers>
+    <LogonTrigger><Enabled>true</Enabled><UserId>$user</UserId><Delay>PT10S</Delay></LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author"><UserId>$user</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure>
+    <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>
+  </Settings>
+  <Actions Context="Author">
+    <Exec><Command>$command</Command><Arguments>--autostart</Arguments><WorkingDirectory>$directory</WorkingDirectory></Exec>
+  </Actions>
+</Task>
+"@
+    Register-ScheduledTask @taskArgs -Xml $xml -Force | Out-Null
+    Get-ScheduledTask -TaskName "$taskPrefix*" -ErrorAction SilentlyContinue |
+        Unregister-ScheduledTask -Confirm:$false
+}
+
+function Start-SnowShot {
+    if (-not (Get-SnowShotTask)) { Register-SnowShotTask }
+    Start-ScheduledTask @taskArgs
+    for ($i = 0; $i -lt 30; $i++) {
+        if (Get-SnowShotProcess) { return }
+        Start-Sleep -Seconds 1
+    }
+    throw 'Snow Shot did not start in the interactive session'
 }
 
 function Get-SnowShotLogs {
@@ -149,10 +186,11 @@ function Remove-SnowShotConfig {
         if (-not $state.PSObject.Properties[$name]) { throw "Snow Shot state is missing $name" }
     }
     if ($DryRun) {
-        L '  [DRY] Clean up one-shot tasks, release the S added by Vorterm and restore the Print Screen registry value'
+        L '  [DRY] Remove the SnowShot logon task, release the S added by Vorterm and restore the Print Screen registry value'
         return
     }
 
+    if (Get-SnowShotTask) { Unregister-ScheduledTask @taskArgs -Confirm:$false }
     Get-ScheduledTask -TaskName "$taskPrefix*" -ErrorAction SilentlyContinue |
         Unregister-ScheduledTask -Confirm:$false
     Restore-VortermDisabledHotkey $state.DisabledHotkeys S ecopaste
@@ -162,13 +200,14 @@ function Remove-SnowShotConfig {
         throw 'Could not verify the restored Print Screen registry value'
     }
     Remove-Item -LiteralPath $statePath
-    L '  [OK] Snow Shot Windows shortcuts restored. Sign out and back in to reload Windows shortcuts.'
+    L '  [OK] Snow Shot logon task removed and Windows shortcuts restored. Sign out and back in to reload Windows shortcuts.'
 }
 
 function Set-SnowShotConfig {
     if ($DryRun) {
         L "  [DRY] Start Snow Shot once if needed, back up and patch $configPath"
         L '  [DRY] Add S to DisabledHotkeys, set PrintScreenKeyForSnippingEnabled to 0 and stop Windows clipping processes'
+        L '  [DRY] Turn off auto_start_at_boot, remove the SnowShot Run entry and register the SnowShot logon task'
         L '  [DRY] Launch with --autostart, then verify settings, shortcut registration and tray startup'
         if ($BeforeLaunch) { & $BeforeLaunch | Out-Null }
         elseif ($RestartExplorer) { L '  [DRY] Restart Explorer before launching Snow Shot' }
@@ -208,7 +247,8 @@ function Set-SnowShotConfig {
     foreach ($name in @($config.global_mouse.PSObject.Properties.Name)) { $config.global_mouse.$name = [pscustomobject]@{} }
     Set-ConfigProperty $config.screenshot image_save_directory $expectedDirectory
     Set-ConfigProperty $config.screenshot auto_save_filename_format $filenameFormat
-    Set-ConfigProperty $config.system auto_start_at_boot $true
+    # Off: Snow Shot would re-create its Run entry and start twice at sign-in.
+    Set-ConfigProperty $config.system auto_start_at_boot $false
     New-Item -ItemType Directory -Path $directory -Force | Out-Null
     $pending = "$configPath.vorterm-tmp"
     [IO.File]::WriteAllText($pending, ($config | ConvertTo-Json -Depth 64), (New-Object Text.UTF8Encoding $false))
@@ -217,6 +257,9 @@ function Set-SnowShotConfig {
     $script:stage = 'registry'
     Set-VortermDisabledHotkey S
     Set-RegistryValue $keyboard $printValue @{ Kind = 'DWord'; Value = 0 }
+    Set-RegistryValue $run SnowShot $null
+    Set-RegistryValue $approved SnowShot $null
+    Register-SnowShotTask
     Get-Process SnippingTool, ScreenClippingHost -ErrorAction SilentlyContinue |
         Where-Object SessionId -eq $sessionId | Stop-Process -Force
     $explorerRestartAttempted = $BeforeLaunch -and (& $BeforeLaunch)
@@ -251,11 +294,13 @@ function Set-SnowShotConfig {
         (($actual.global_shortcuts.screenshot_ocr.portable -join ',') -ceq 'Ctrl+Print') -and
         ($actual.screenshot.image_save_directory -ceq $expectedDirectory) -and
         ($actual.screenshot.auto_save_filename_format -ceq $filenameFormat) -and
-        ($actual.system.auto_start_at_boot -is [bool] -and $actual.system.auto_start_at_boot)
+        ($actual.system.auto_start_at_boot -is [bool] -and -not $actual.system.auto_start_at_boot)
     Report-Check $settingsOk 'settings' "Snow Shot settings verified: $settingsOk"
-    $startup = Get-RegistryValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' SnowShot
-    $startupOk = $startup.Value -match '(?i)snow_shot\.exe"?\s+--autostart(?:\s|$)'
-    Report-Check $startupOk 'autostart' "Snow Shot Run entry with --autostart: $startupOk"
+    $task = Get-SnowShotTask
+    $logon = @($task.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' }).Count -eq 1
+    $runAbsent = ($null -eq (Get-RegistryValue $run SnowShot)) -and ($null -eq (Get-RegistryValue $approved SnowShot))
+    $startupOk = $task -and $logon -and $task.Principal.RunLevel -eq 'Limited' -and $runAbsent
+    Report-Check $startupOk 'autostart' "Snow Shot logon task (limited) and no Run entry: $startupOk"
     $print = Get-RegistryValue $keyboard $printValue
     $windowsOk = (Get-RegistryValue $advanced DisabledHotkeys).Value -match 'S' -and
         $print.Kind -eq 'DWord' -and $print.Value -eq 0

@@ -5,8 +5,9 @@
 ### Added
 - **snow shot** (`-SnowShot` unattended) captures with Win+Shift+S or Print and reads
   text with Ctrl+Print. Vorterm backs up the app configuration, turns off global mouse
-  shortcuts and sets the Windows Screenshots folder as the save location. Snow Shot
-  starts in the tray at sign-in through its own Windows Run entry.
+  shortcuts and sets the Windows Screenshots folder as the save location. A least-privilege
+  logon task starts Snow Shot in the tray at sign-in. Its own Run entry is turned off: the
+  Run key depends on Explorer and is skipped when Explorer hangs at sign-in.
 - **Apps only** (`-AppsOnly` unattended) installs the selected apps with their Vorterm
   configuration. The installer skips terminal setup, modules, profiles and workspace options.
 
